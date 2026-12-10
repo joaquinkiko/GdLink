@@ -11,6 +11,8 @@ const MAX_DEFERRED_DATA := 1024
 
 ## Server meta key that caps authenticated clients. Unset or erased means no limit.
 const META_KEY_MAX_PLAYERS := &"MAX_PLAYERS"
+## Server meta key indicating host is a "client-server" and should be counted as a player
+const META_KEY_CLIENT_SERVER := &"CLIENT_SERVER"
 
 ## Client: emitted after the host accepts the hello.
 signal join_succeeded(assigned_identifier: int)
@@ -251,7 +253,14 @@ func _is_session_full() -> bool:
 	var max_players: Variant = server_meta[META_KEY_MAX_PLAYERS]
 	if typeof(max_players) == TYPE_INT:
 		return false
-	return get_authenticated_peers().size() >= max_players
+	return _get_player_count() >= max_players
+
+## Host: counts remote clients, plus the host when it is a client-server player.
+func _get_player_count() -> int:
+	var player_count := get_authenticated_peers().size()
+	if server_meta.get(META_KEY_CLIENT_SERVER, false) == true:
+		player_count += 1
+	return player_count
 
 ## Host: dispatches client control. Only HELLO is accepted from clients.
 func _handle_client_control(peer_identifier: int, message_type: int, body: PackedByteArray) -> void:
