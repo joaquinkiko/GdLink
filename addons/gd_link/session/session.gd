@@ -251,14 +251,23 @@ func _is_session_full() -> bool:
 	if not server_meta.has(META_KEY_MAX_PLAYERS):
 		return false
 	var max_players: Variant = server_meta[META_KEY_MAX_PLAYERS]
-	if typeof(max_players) == TYPE_INT:
+	if typeof(max_players) != TYPE_INT:
+		GdLinkCore.log_message(
+			GdLinkCore.LogLevel.WARN, "%s is reserved meta key and must be an int"%META_KEY_MAX_PLAYERS
+			)
 		return false
 	return _get_player_count() >= max_players
 
 ## Host: counts remote clients, plus the host when it is a client-server player.
 func _get_player_count() -> int:
 	var player_count := get_authenticated_peers().size()
-	if server_meta.get(META_KEY_CLIENT_SERVER, false) == true:
+	var is_client_server: Variant = server_meta.get(META_KEY_CLIENT_SERVER, false)
+	if is_client_server != TYPE_BOOL:
+		GdLinkCore.log_message(
+			GdLinkCore.LogLevel.WARN, "%s is reserved meta key and must be a bool"%META_KEY_CLIENT_SERVER
+			)
+		return player_count
+	if is_client_server:
 		player_count += 1
 	return player_count
 
