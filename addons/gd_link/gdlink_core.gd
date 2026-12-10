@@ -19,6 +19,9 @@ const AUTHENTICATION_ATTEMPTS_PER_MINUTE := 5
 ## Sliding window for authentication attempt limiting
 const AUTHENTICATION_WINDOW_MSEC := 60000
 
+## Default ban length when ban_peer() is called without a duration
+const DEFAULT_BAN_DURATION_SECONDS := 1800 # 30 minutes
+
 ## First byte of every control payload indicating type
 enum ControlMessage {
 	INVALID = 0,

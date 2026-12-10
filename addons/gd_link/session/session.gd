@@ -8,6 +8,8 @@ const ACCEPT_BYTE := GdLinkCore.ControlMessage.ACCEPT
 const ACCEPT_SIZE := 5
 ## Max queued packets during a scene swap gate before packets are dropped.
 const MAX_DEFERRED_DATA := 1024
+## Signifies a permanent ban
+const BAN_PERMANENT := -1.0
 
 ## Server meta key that caps authenticated clients. Unset or erased means no limit.
 const META_KEY_MAX_PLAYERS := &"MAX_PLAYERS"
@@ -69,8 +71,10 @@ var pending_meta: Dictionary
 var remote_peer_meta: Dictionary
 ## Host only. Owns host-side peer meta under HOST_PEER_IDENTIFIER. Not in peers.
 var host_peer: Peer
-## Host only. Identities barred from joining. Cleared when hosting stops.
-var banned_identities: PackedStringArray
+## Host only. Identity : unix expiry in seconds, or BAN_PERMANENT. Cleared when hosting stops.
+var banned_identities: Dictionary = {}
+## Host only. File for persisted bans.
+var ban_save_path := "user://server_bans.json"
 ## Host only. Failed auth attempt timestamps (msec) keyed by identity. Cleared when hosting stops.
 var failed_attempts: Dictionary = {}
 ## Server specific meta
@@ -120,6 +124,7 @@ func setup(transport_instance: Transport, authenticator_instance: Authenticator)
 func host(bind_address: String) -> Error:
 	metrics.clear()
 	is_hosting = true
+	_load_bans()
 	host_peer = Peer.new(GdLinkCore.HOST_PEER_IDENTIFIER, "")
 	host_peer.mark_authenticated()
 	return transport.host(bind_address)
@@ -145,19 +150,94 @@ func kick(peer_identifier: int, reason: GdLinkCore.DisconnectReason) -> void:
 	if is_hosting:
 		transport.disconnect_peer(peer_identifier, reason)
 
-## Host: bans the peer's identity and disconnects it.
-func ban_peer(identity: String) -> void:
+## Host: bans the peer's identity for duration_seconds (<= 0 is permanent) and disconnects it.
+func ban_peer(identity: String, duration_seconds: int = GdLinkCore.DEFAULT_BAN_DURATION_SECONDS) -> void:
 	if not is_hosting: return
 	if not banned_identities.has(identity):
-		banned_identities.append(identity)
+		banned_identities[identity] = _get_ban_expiry(duration_seconds)
+		_save_bans()
 	for peer: Peer in get_authenticated_peers():
 		if peer.identity == identity:
 			kick(peer.peer_identifier, GdLinkCore.DisconnectReason.AUTH_REJECT_BANNED)
 
 ## Host: removes an identity from the ban list. Does not affect current connections.
 func unban_peer(identity: String) -> void:
-	if is_hosting:
+	if is_hosting && banned_identities.has(identity):
 		banned_identities.erase(identity)
+		_save_bans()
+
+## Returns the unix expiry for a ban of duration_seconds, or BAN_PERMANENT.
+func _get_ban_expiry(duration_seconds: int) -> float:
+	if duration_seconds <= 0:
+		return BAN_PERMANENT
+	return Time.get_unix_time_from_system() + duration_seconds
+
+## Host: true if identity is banned now. Drops the entry once it has expired.
+func _is_banned(identity: String) -> bool:
+	if not banned_identities.has(identity):
+		return false
+	var expiry: float = banned_identities[identity]
+	if expiry != BAN_PERMANENT && Time.get_unix_time_from_system() >= expiry:
+		banned_identities.erase(identity)
+		return false
+	return true
+
+## Host: replaces the in-memory ban list with the saved file, if one exists.
+func _load_bans() -> void:
+	banned_identities.clear()
+	if ban_save_path.is_empty() || not FileAccess.file_exists(ban_save_path):
+		return
+	var file := FileAccess.open(ban_save_path, FileAccess.READ)
+	if file == null:
+		GdLinkCore.log_message(GdLinkCore.LogLevel.WARN,
+		"Could not read bans: %s"%error_string(FileAccess.get_open_error())
+		)
+		return
+	var data: Variant = JSON.parse_string(file.get_as_text())
+	if typeof(data) != TYPE_ARRAY:
+		GdLinkCore.log_message(GdLinkCore.LogLevel.WARN,
+		"Ignoring malformed ban file: %s"%ban_save_path
+		)
+		return
+	var now := Time.get_unix_time_from_system()
+	for identity: Variant in data:
+		var expiry: Variant = data[identity]
+		if typeof(identity) != TYPE_STRING or typeof(expiry) not in [TYPE_FLOAT, TYPE_INT]:
+			continue
+		if expiry == BAN_PERMANENT or now < expiry:
+			banned_identities[identity] = float(expiry)
+
+## Host: writes the ban list to ban_save_path.
+func _save_bans() -> void:
+	if ban_save_path.is_empty():
+		return
+	var temp_path := ban_save_path + ".tmp"
+	var file := FileAccess.open(temp_path, FileAccess.WRITE)
+	if file == null:
+		GdLinkCore.log_message(GdLinkCore.LogLevel.WARN,
+		"Could not write bans: %s"%error_string(FileAccess.get_open_error())
+		)
+		return
+	file.store_string(JSON.stringify(banned_identities))
+	file.close()
+	var directory := DirAccess.open(ban_save_path.get_base_dir())
+	if directory == null:
+		GdLinkCore.log_message(GdLinkCore.LogLevel.WARN,
+		"Could not open ban directory: %s"%error_string(DirAccess.get_open_error())
+		)
+		return
+	if FileAccess.file_exists(ban_save_path):
+		var remove_error := directory.remove(ban_save_path.get_file())
+		if remove_error != OK:
+			GdLinkCore.log_message(GdLinkCore.LogLevel.WARN,
+			"Could not remove old ban file: %s"%error_string(remove_error)
+			)
+			return
+	var error := directory.rename(temp_path, ban_save_path)
+	if error != OK:
+		GdLinkCore.log_message(GdLinkCore.LogLevel.WARN,
+		"Could not replace ban file: %s"%error_string(error)
+		)
 
 func send_data(peer_identifier: int, channel: int, payload: PackedByteArray, reliable: bool) -> void:
 	if not _is_channel_allowed(channel) || payload.size() > GdLinkCore.MAX_PAYLOAD_BYTES:
@@ -303,7 +383,7 @@ func _handle_client_control(peer_identifier: int, message_type: int, body: Packe
 ## Host: verifies the hello once. Replays from authenticated peers are ignored.
 func _handle_hello(peer: Peer, body: PackedByteArray) -> void:
 	if peer.state != Peer.State.AWAITING_HELLO: return
-	if banned_identities.has(peer.identity):
+	if _is_banned(peer.identity):
 		transport.disconnect_peer(peer.peer_identifier, GdLinkCore.DisconnectReason.AUTH_REJECT_BANNED)
 		return
 	if _is_rate_limited(peer.identity):
