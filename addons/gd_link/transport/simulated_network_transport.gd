@@ -85,6 +85,12 @@ func send_data(peer_identifier: int, channel: int, payload: PackedByteArray, rel
 func get_identity(peer_identifier: int) -> String:
 	return _inner.get_identity(peer_identifier)
 
+func get_traffic_counters(peer_identifier: int) -> TrafficCounters:
+	return _inner.get_traffic_counters(peer_identifier)
+
+func get_link_stats(peer_identifier: int) -> Dictionary:
+	return _inner.get_link_stats(peer_identifier)
+
 func _queue_send(peer_identifier: int, reliable: bool, action: Callable) -> void:
 	var delay := _compute_delay()
 	if _random.randf() < _profile.drop_chance:
