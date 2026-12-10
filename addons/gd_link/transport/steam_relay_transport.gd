@@ -5,7 +5,7 @@ extends Transport
 enum FrameType { PROBE, PROBE_ACK, DATA, DISCONNECT }
 
 const HOST_IDENTIFIER := GdLinkCore.HOST_PEER_IDENTIFIER
-const MAX_PEERS := 32
+const MAX_PEERS := 4095
 const FRAME_HEADER_BYTES := 2
 const ADDRESS_SEPARATOR := ":"
 const MESSAGE_BATCH := 64

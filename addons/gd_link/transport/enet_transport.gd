@@ -3,7 +3,7 @@ class_name ENetTransport
 extends Transport
 
 const CHANNEL_COUNT: int = GdLinkCore.CHANNEL_GDLINK + 1
-const MAX_PEERS := 32
+const MAX_PEERS := 4095
 const PACKET_LOSS_SCALE := 65536.0
 
 var connection: ENetConnection
