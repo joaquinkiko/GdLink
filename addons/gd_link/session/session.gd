@@ -9,6 +9,9 @@ const ACCEPT_SIZE := 5
 ## Max queued packets during a scene swap gate before packets are dropped.
 const MAX_DEFERRED_DATA := 1024
 
+## Server meta key that caps authenticated clients. Unset or erased means no limit.
+const META_KEY_MAX_PLAYERS := &"MAX_PLAYERS"
+
 ## Client: emitted after the host accepts the hello.
 signal join_succeeded(assigned_identifier: int)
 ## Client: emitted when the join fails before authentication.
@@ -241,6 +244,15 @@ func _is_valid_client_message(peer_identifier: int, message_type: int, size: int
 	return message_type == GdLinkCore.ControlMessage.HELLO \
 		and size <= authenticator.get_max_hello_bytes() + 1
 
+## Host: true if MAX_PLAYERS is set and the authenticated client count has reached it.
+func _is_session_full() -> bool:
+	if not server_meta.has(META_KEY_MAX_PLAYERS):
+		return false
+	var max_players: Variant = server_meta[META_KEY_MAX_PLAYERS]
+	if typeof(max_players) == TYPE_INT:
+		return false
+	return get_authenticated_peers().size() >= max_players
+
 ## Host: dispatches client control. Only HELLO is accepted from clients.
 func _handle_client_control(peer_identifier: int, message_type: int, body: PackedByteArray) -> void:
 	var peer: Peer = peers.get(peer_identifier)
@@ -256,6 +268,9 @@ func _handle_hello(peer: Peer, body: PackedByteArray) -> void:
 	var reason := authenticator.verify_hello(peer.identity, body)
 	if reason != GdLinkCore.DisconnectReason.NONE:
 		transport.disconnect_peer(peer.peer_identifier, reason)
+		return
+	if _is_session_full():
+		transport.disconnect_peer(peer.peer_identifier, GdLinkCore.DisconnectReason.AUTH_REJECT_FULL_SESSION)
 		return
 	peer.mark_authenticated()
 	transport.send_control(peer.peer_identifier, _build_accept(peer.peer_identifier))
