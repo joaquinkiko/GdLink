@@ -69,6 +69,8 @@ var pending_meta: Dictionary
 var remote_peer_meta: Dictionary
 ## Host only. Owns host-side peer meta under HOST_PEER_IDENTIFIER. Not in peers.
 var host_peer: Peer
+## Host only. Identities barred from joining. Cleared when hosting stops.
+var banned_identities: PackedStringArray
 ## Server specific meta
 var server_meta: Dictionary
 ## Runtime metrics sampler. Mode is set with set_metrics_mode().
@@ -140,6 +142,20 @@ func leave() -> void:
 func kick(peer_identifier: int, reason: GdLinkCore.DisconnectReason) -> void:
 	if is_hosting:
 		transport.disconnect_peer(peer_identifier, reason)
+
+## Host: bans the peer's identity and disconnects it.
+func ban_peer(identity: String) -> void:
+	if not is_hosting: return
+	if not banned_identities.has(identity):
+		banned_identities.append(identity)
+	for peer: Peer in get_authenticated_peers():
+		if peer.identity == identity:
+			kick(peer.peer_identifier, GdLinkCore.DisconnectReason.AUTH_REJECT_BANNED)
+
+## Host: removes an identity from the ban list. Does not affect current connections.
+func unban_peer(identity: String) -> void:
+	if is_hosting:
+		banned_identities.erase(identity)
 
 func send_data(peer_identifier: int, channel: int, payload: PackedByteArray, reliable: bool) -> void:
 	if not _is_channel_allowed(channel) || payload.size() > GdLinkCore.MAX_PAYLOAD_BYTES:
@@ -285,6 +301,9 @@ func _handle_client_control(peer_identifier: int, message_type: int, body: Packe
 ## Host: verifies the hello once. Replays from authenticated peers are ignored.
 func _handle_hello(peer: Peer, body: PackedByteArray) -> void:
 	if peer.state != Peer.State.AWAITING_HELLO: return
+	if banned_identities.has(peer.identity):
+		transport.disconnect_peer(peer.peer_identifier, GdLinkCore.DisconnectReason.AUTH_REJECT_BANNED)
+		return
 	var reason := authenticator.verify_hello(peer.identity, body)
 	if reason != GdLinkCore.DisconnectReason.NONE:
 		transport.disconnect_peer(peer.peer_identifier, reason)
@@ -608,4 +627,5 @@ func _finish_hosting() -> void:
 	scene_gate.close()
 	_clear_deferred()
 	metrics.clear()
+	banned_identities.clear()
 	hosting_stopped.emit()
