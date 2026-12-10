@@ -264,7 +264,7 @@ func _is_session_full() -> bool:
 func _get_player_count() -> int:
 	var player_count := get_authenticated_peers().size()
 	var is_client_server: Variant = server_meta.get(META_KEY_CLIENT_SERVER, false)
-	if is_client_server != TYPE_BOOL:
+	if typeof(is_client_server) != TYPE_BOOL:
 		GdLinkCore.log_message(
 			GdLinkCore.LogLevel.WARN, "%s is reserved meta key and must be a bool"%META_KEY_CLIENT_SERVER
 			)
