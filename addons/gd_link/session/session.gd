@@ -13,6 +13,8 @@ const MAX_DEFERRED_DATA := 1024
 const META_KEY_MAX_PLAYERS := &"MAX_PLAYERS"
 ## Server meta key indicating host is a "client-server" and should be counted as a player
 const META_KEY_CLIENT_SERVER := &"CLIENT_SERVER"
+## Server meta key that blocks all new joins when true.
+const META_KEY_PRIVATE_SESSION := &"PRIVATE_SESSION"
 
 ## Client: emitted after the host accepts the hello.
 signal join_succeeded(assigned_identifier: int)
@@ -287,6 +289,15 @@ func _handle_hello(peer: Peer, body: PackedByteArray) -> void:
 	if reason != GdLinkCore.DisconnectReason.NONE:
 		transport.disconnect_peer(peer.peer_identifier, reason)
 		return
+	if server_meta.has(META_KEY_PRIVATE_SESSION):
+		var is_private_session: Variant = server_meta.get(META_KEY_PRIVATE_SESSION, false)
+		if typeof(is_private_session) != TYPE_BOOL:
+			GdLinkCore.log_message(
+				GdLinkCore.LogLevel.WARN, "%s is reserved meta key and must be a bool"%META_KEY_PRIVATE_SESSION
+				)
+		elif is_private_session:
+			transport.disconnect_peer(peer.peer_identifier, GdLinkCore.DisconnectReason.AUTH_REJECT_PRIVATE_SESSION)
+			return
 	if _is_session_full():
 		transport.disconnect_peer(peer.peer_identifier, GdLinkCore.DisconnectReason.AUTH_REJECT_FULL_SESSION)
 		return
