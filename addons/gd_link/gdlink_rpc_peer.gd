@@ -24,7 +24,9 @@ func _init(session_instance: Session) -> void:
 		peer_disconnected.emit(peer.peer_identifier)
 		)
 	session.join_succeeded.connect(_on_join_succeeded)
-	session.join_failed.connect(_on_session_lost)
+	session.join_failed.connect(func(_reason: GdLinkCore.DisconnectReason) -> void:
+		_on_session_lost()
+	)
 	session.session_closed.connect(func(_reason: GdLinkCore.DisconnectReason) -> void:
 		_on_session_lost()
 		)
