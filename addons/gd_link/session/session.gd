@@ -71,6 +71,8 @@ var remote_peer_meta: Dictionary
 var host_peer: Peer
 ## Host only. Identities barred from joining. Cleared when hosting stops.
 var banned_identities: PackedStringArray
+## Host only. Failed auth attempt timestamps (msec) keyed by identity. Cleared when hosting stops.
+var failed_attempts: Dictionary = {}
 ## Server specific meta
 var server_meta: Dictionary
 ## Runtime metrics sampler. Mode is set with set_metrics_mode().
@@ -304,8 +306,12 @@ func _handle_hello(peer: Peer, body: PackedByteArray) -> void:
 	if banned_identities.has(peer.identity):
 		transport.disconnect_peer(peer.peer_identifier, GdLinkCore.DisconnectReason.AUTH_REJECT_BANNED)
 		return
+	if _is_rate_limited(peer.identity):
+		transport.disconnect_peer(peer.peer_identifier, GdLinkCore.DisconnectReason.AUTH_REJECT_RATE_LIMITED)
+		return
 	var reason := authenticator.verify_hello(peer.identity, body)
 	if reason != GdLinkCore.DisconnectReason.NONE:
+		_record_failed_connect_attempt(peer.identity)
 		transport.disconnect_peer(peer.peer_identifier, reason)
 		return
 	if server_meta.has(META_KEY_PRIVATE_SESSION):
@@ -324,6 +330,25 @@ func _handle_hello(peer: Peer, body: PackedByteArray) -> void:
 	transport.send_control(peer.peer_identifier, _build_accept(peer.peer_identifier))
 	_send_meta_snapshot(peer.peer_identifier)
 	peer_authenticated.emit(peer)
+
+## Host: returns identity's failed attempts still inside the window.
+func _get_recent_connect_attempts(identity: String) -> Array:
+	var window_start := Time.get_ticks_msec() - GdLinkCore.AUTHENTICATION_WINDOW_MSEC
+	return failed_attempts.get(identity, []).filter(
+		func(time_msec: int) -> bool: return time_msec >= window_start
+		)
+
+## Host: true if identity has reached the failed attempt limit within the window.
+func _is_rate_limited(identity: String) -> bool:
+	return _get_recent_connect_attempts(identity).size() >= GdLinkCore.AUTHENTICATION_ATTEMPTS_PER_MINUTE
+
+## Host: records a failed auth attempt, pruning expired and over-limit entries.
+func _record_failed_connect_attempt(identity: String) -> void:
+	var attempts := _get_recent_connect_attempts(identity)
+	attempts.append(Time.get_ticks_msec())
+	while attempts.size() > GdLinkCore.AUTHENTICATION_ATTEMPTS_PER_MINUTE:
+		attempts.pop_front()
+	failed_attempts[identity] = attempts
 
 ## Host: drops the peer if it is still awaiting hello. Stale timers no-op.
 func _on_authentication_timeout(peer_identifier: int) -> void:
@@ -629,3 +654,4 @@ func _finish_hosting() -> void:
 	metrics.clear()
 	banned_identities.clear()
 	hosting_stopped.emit()
+	failed_attempts.clear()

@@ -16,6 +16,8 @@ const SCENE_LOAD_TIMEOUT_SECONDS := 30.0
 
 ## Rate-limit on failed authenication attempts per player identity
 const AUTHENTICATION_ATTEMPTS_PER_MINUTE := 5
+## Sliding window for authentication attempt limiting
+const AUTHENTICATION_WINDOW_MSEC := 60000
 
 ## First byte of every control payload indicating type
 enum ControlMessage {
