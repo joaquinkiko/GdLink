@@ -22,9 +22,9 @@ func after_each() -> void:
 	client_sessions.clear()
 
 func _all_transports_closed() -> bool:
-	if (host_session.transport as ENetTransport).connection != null: return false
+	if (host_session.transport as ENetTransport)._connection != null: return false
 	for client in client_sessions:
-		if (client.transport as ENetTransport).connection != null: return false
+		if (client.transport as ENetTransport)._connection != null: return false
 	return true
 
 func _make_session() -> Session:

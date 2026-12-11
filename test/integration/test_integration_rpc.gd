@@ -38,9 +38,9 @@ func after_each() -> void:
 
 func _all_transports_destroyed() -> bool:
 	var host_done := host_endpoint == null \
-		or (host_endpoint.session.transport as ENetTransport).connection == null
+		or (host_endpoint.session.transport as ENetTransport)._connection == null
 	var client_done := client_endpoint == null \
-		or (client_endpoint.session.transport as ENetTransport).connection == null
+		or (client_endpoint.session.transport as ENetTransport)._connection == null
 	return host_done and client_done
 
 func _make_endpoint() -> Endpoint:

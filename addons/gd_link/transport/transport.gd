@@ -23,7 +23,7 @@ signal join_succeeded(server_peer_identifier: int)
 signal join_failed(reason: GdLinkCore.DisconnectReason)
 
 ## Per-peer traffic totals, written by backends through the _record helpers.
-var traffic_counters: Dictionary = {}
+var _traffic_counters: Dictionary = {}
 
 ## Typically called every frame to actually run the backend.
 @abstract func poll() -> void
@@ -53,7 +53,7 @@ var traffic_counters: Dictionary = {}
 
 ## Returns counters for peer_identifier, or null if no traffic has been recorded.
 func get_traffic_counters(peer_identifier: int) -> TrafficCounters:
-	return traffic_counters.get(peer_identifier)
+	return _traffic_counters.get(peer_identifier)
 
 ## Returns {rtt_msec, loss} for peer_identifier. Backends without link stats return empty.
 func get_link_stats(_peer_identifier: int) -> Dictionary:
@@ -72,6 +72,6 @@ func _record_received(peer_identifier: int, byte_count: int) -> void:
 	counters.bytes_in += byte_count
 
 func _counters_for(peer_identifier: int) -> TrafficCounters:
-	if not traffic_counters.has(peer_identifier):
-		traffic_counters[peer_identifier] = TrafficCounters.new()
-	return traffic_counters[peer_identifier]
+	if not _traffic_counters.has(peer_identifier):
+		_traffic_counters[peer_identifier] = TrafficCounters.new()
+	return _traffic_counters[peer_identifier]

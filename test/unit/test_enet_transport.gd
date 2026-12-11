@@ -15,7 +15,7 @@ func after_each() -> void:
 	client_transport.close(GdLinkCore.DisconnectReason.VOLUNTARY)
 	host_transport.close(GdLinkCore.DisconnectReason.VOLUNTARY)
 	_pump_until(func() -> bool:
-		return host_transport.connection == null and client_transport.connection == null, TIMEOUT_MSEC)
+		return host_transport._connection == null and client_transport._connection == null, TIMEOUT_MSEC)
 
 ## Polls both transports until condition is true or timeout elapses.
 func _pump_until(condition: Callable, timeout_msec: int) -> bool:
