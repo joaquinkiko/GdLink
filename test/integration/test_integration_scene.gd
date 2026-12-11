@@ -79,7 +79,7 @@ func test_late_joiner_receives_pending_scene_and_must_confirm() -> void:
 	host_session.swap_scene("arena", {})
 	host_session.confirm_scene_loaded()
 	var second: Session = await _join_client()
-	await wait_until(func() -> bool: return second.scene_gate.is_open, TIMEOUT_SECONDS)
+	await wait_until(func() -> bool: return second._scene_gate.is_open, TIMEOUT_SECONDS)
 	watch_signals(host_session)
 	first.confirm_scene_loaded()
 	await get_tree().create_timer(0.2).timeout

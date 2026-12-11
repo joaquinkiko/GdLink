@@ -167,13 +167,13 @@ func _authenticate_peer(peer_identifier: int) -> void:
 
 func test_host_peer_exists_and_is_not_in_peers() -> void:
 	session.host(FAKE_PORT)
-	assert_eq(session.host_peer.peer_identifier, GdLinkCore.HOST_PEER_IDENTIFIER)
+	assert_eq(session._host_peer.peer_identifier, GdLinkCore.HOST_PEER_IDENTIFIER)
 	assert_true(session.get_authenticated_peers().is_empty())
 
 func test_join_clears_host_peer() -> void:
 	session.host(FAKE_PORT)
 	session.join(FAKE_ADDRESS)
-	assert_null(session.host_peer)
+	assert_null(session._host_peer)
 
 func test_host_writes_server_meta() -> void:
 	session.host(FAKE_PORT)
@@ -472,7 +472,7 @@ func test_client_set_adopts_scene_and_emits() -> void:
 	watch_signals(session)
 	transport.control_received.emit(1, SceneCodec.encode_set(3, "arena", {&"mode": 1}))
 	assert_signal_emitted_with_parameters(session, "scene_changed", ["arena", {&"mode": 1}])
-	assert_true(session.scene_gate.is_open)
+	assert_true(session._scene_gate.is_open)
 
 func test_client_confirm_sends_scene_loaded_with_epoch() -> void:
 	_join_accepted(7)
@@ -488,7 +488,7 @@ func test_ready_with_wrong_epoch_ignored() -> void:
 	watch_signals(session)
 	transport.control_received.emit(1, SceneCodec.encode_confirm(GdLinkCore.ControlMessage.SCENE_READY, 2))
 	assert_signal_not_emitted(session, "scene_ready")
-	assert_true(session.scene_gate.is_open)
+	assert_true(session._scene_gate.is_open)
 
 func test_ready_with_matching_epoch_releases_gate() -> void:
 	_join_accepted(7)
@@ -496,7 +496,7 @@ func test_ready_with_matching_epoch_releases_gate() -> void:
 	watch_signals(session)
 	transport.control_received.emit(1, SceneCodec.encode_confirm(GdLinkCore.ControlMessage.SCENE_READY, 3))
 	assert_signal_emitted_with_parameters(session, "scene_ready", [3])
-	assert_false(session.scene_gate.is_open)
+	assert_false(session._scene_gate.is_open)
 
 func _open_swap_two_clients() -> void:
 	session.host(FAKE_PORT)
@@ -508,8 +508,8 @@ func _open_swap_two_clients() -> void:
 func test_valid_confirm_removes_peer_from_barrier() -> void:
 	_open_swap_two_clients()
 	transport.control_received.emit(4, SceneCodec.encode_confirm(GdLinkCore.ControlMessage.SCENE_LOADED, 1))
-	assert_false(session.scene_gate.is_pending(4))
-	assert_true(session.scene_gate.is_pending(5))
+	assert_false(session._scene_gate.is_pending(4))
+	assert_true(session._scene_gate.is_pending(5))
 
 func test_duplicate_confirm_ignored() -> void:
 	_open_swap_two_clients()
@@ -518,18 +518,18 @@ func test_duplicate_confirm_ignored() -> void:
 	watch_signals(session)
 	transport.control_received.emit(4, confirm)
 	assert_signal_not_emitted(session, "scene_ready")
-	assert_true(session.scene_gate.is_pending(5))
+	assert_true(session._scene_gate.is_pending(5))
 
 func test_wrong_epoch_confirm_ignored() -> void:
 	_open_swap_two_clients()
 	transport.control_received.emit(4, SceneCodec.encode_confirm(GdLinkCore.ControlMessage.SCENE_LOADED, 9))
-	assert_true(session.scene_gate.is_pending(4))
+	assert_true(session._scene_gate.is_pending(4))
 
 func test_unknown_sender_ignored_without_kick() -> void:
 	_open_swap_two_clients()
 	transport.control_received.emit(9, SceneCodec.encode_confirm(GdLinkCore.ControlMessage.SCENE_LOADED, 1))
 	assert_true(transport.disconnected_calls.is_empty())
-	assert_true(session.scene_gate.is_pending(4))
+	assert_true(session._scene_gate.is_pending(4))
 
 func test_late_joiner_receives_pending_scene_and_joins_barrier() -> void:
 	session.host(FAKE_PORT)
@@ -539,7 +539,7 @@ func test_late_joiner_receives_pending_scene_and_joins_barrier() -> void:
 	transport.sent_controls.clear()
 	_authenticate_peer(5)
 	assert_true(_sent_to(5).has(SceneCodec.encode_set(1, "arena", {})))
-	assert_true(session.scene_gate.is_pending(5))
+	assert_true(session._scene_gate.is_pending(5))
 
 func test_late_joiner_must_confirm_before_completion() -> void:
 	session.host(FAKE_PORT)
@@ -681,14 +681,14 @@ func test_authenticated_scene_loaded_is_not_kicked() -> void:
 	_open_swap_two_clients()
 	transport.control_received.emit(4, SceneCodec.encode_confirm(GdLinkCore.ControlMessage.SCENE_LOADED, 1))
 	assert_true(transport.disconnected_calls.is_empty())
-	assert_false(session.scene_gate.is_pending(4))
+	assert_false(session._scene_gate.is_pending(4))
 
 func test_oversized_scene_loaded_is_ignored() -> void:
 	_open_swap_two_clients()
 	var confirm := SceneCodec.encode_confirm(GdLinkCore.ControlMessage.SCENE_LOADED, 1)
 	confirm.resize(confirm.size() + 1)
 	transport.control_received.emit(4, confirm)
-	assert_true(session.scene_gate.is_pending(4))
+	assert_true(session._scene_gate.is_pending(4))
 
 func test_reliable_send_during_barrier_flushes_on_completion() -> void:
 	_open_swap_two_clients()
@@ -703,7 +703,7 @@ func test_unreliable_send_during_barrier_is_dropped_and_signaled() -> void:
 	watch_signals(session)
 	session.send_data(4, 0, PackedByteArray([1]), false)
 	assert_signal_emitted_with_parameters(session, "data_dropped", [4, 0])
-	assert_true(session.deferred_sends.is_empty())
+	assert_true(session._deferred_sends.is_empty())
 
 func test_deferred_overflow_emits_data_dropped() -> void:
 	_open_swap_two_clients()
@@ -711,7 +711,7 @@ func test_deferred_overflow_emits_data_dropped() -> void:
 	for index in Session.MAX_DEFERRED_DATA + 1:
 		session.send_data(4, 0, PackedByteArray([1]), true)
 	assert_signal_emit_count(session, "data_dropped", 1)
-	assert_eq(session.deferred_sends.size(), Session.MAX_DEFERRED_DATA)
+	assert_eq(session._deferred_sends.size(), Session.MAX_DEFERRED_DATA)
 
 func test_deferred_send_to_removed_peer_is_discarded() -> void:
 	_open_swap_two_clients()
@@ -734,4 +734,4 @@ func test_session_closed_discards_deferred_sends() -> void:
 	transport.control_received.emit(1, SceneCodec.encode_set(1, "arena", {}))
 	session.send_data(1, 0, PackedByteArray([1]), true)
 	transport.peer_disconnected.emit(1, GdLinkCore.DisconnectReason.KICKED)
-	assert_true(session.deferred_sends.is_empty())
+	assert_true(session._deferred_sends.is_empty())

@@ -2,90 +2,103 @@
 class_name GdLinkRpcPeer
 extends MultiplayerPeerExtension
 
+## Ceiling for queued packets before additional packets are dropped
 const MAX_QUEUED_PACKETS := 1024
 
-var session: Session
-var queued_packets: Array[Dictionary] = []
-var current_packet: Dictionary = {}
-var target_peer_identifier := 0
+## Managed [Session] to pass events to
+var session: Session:
+	get: return _session
+	set(value):
+		if _session != null:
+			_teardown_session(_session)
+		_session = value
+		if _session != null:
+			_setup_session(_session)
+var _session: Session
+var _queued_packets: Array[Dictionary] = []
+var _current_packet: Dictionary = {}
+var _target_peer_identifier := 0
 var _transfer_mode := MultiplayerPeer.TRANSFER_MODE_RELIABLE
 var _transfer_channel := 0
-var unique_identifier := 0
-var status := MultiplayerPeer.CONNECTION_CONNECTING # Start as CONNECTING so engine doesn't reject
-var refuse_connections := false
+var _unique_identifier := 0
+var _status := MultiplayerPeer.CONNECTION_CONNECTING # Start as CONNECTING so engine doesn't reject
+var _refuse_connections := false
 
 func _init(session_instance: Session) -> void:
 	session = session_instance
-	session.data_received.connect(_on_data_received)
-	session.peer_authenticated.connect(func(peer: Peer) -> void:
-		peer_connected.emit(peer.peer_identifier)
-		)
-	session.peer_removed.connect(func(peer: Peer, _reason: GdLinkCore.DisconnectReason) -> void:
-		peer_disconnected.emit(peer.peer_identifier)
-		)
-	session.join_succeeded.connect(_on_join_succeeded)
-	session.join_failed.connect(func(_reason: GdLinkCore.DisconnectReason) -> void:
-		_on_session_lost()
-	)
-	session.session_closed.connect(func(_reason: GdLinkCore.DisconnectReason) -> void:
-		_on_session_lost()
-		)
-	session.hosting_stopped.connect(func() -> void:
-		status = MultiplayerPeer.CONNECTION_DISCONNECTED
-		)
+
+func _setup_session(session_instance: Session) -> void:
+	session_instance.data_received.connect(_on_data_received)
+	session_instance.peer_authenticated.connect(_peer_authenticated)
+	session_instance.peer_removed.connect(_peer_removed)
+	session_instance.join_succeeded.connect(_on_join_succeeded)
+	session_instance.join_failed.connect(_join_failed)
+	session_instance.session_closed.connect(_session_closed)
+	session_instance.hosting_stopped.connect(_hosting_stopped)
+
+func _teardown_session(session_instance: Session) -> void:
+	session_instance.data_received.disconnect(_on_data_received)
+	session_instance.peer_authenticated.disconnect(_peer_authenticated)
+	session_instance.peer_removed.disconnect(_peer_removed)
+	session_instance.join_succeeded.disconnect(_on_join_succeeded)
+	session_instance.join_failed.disconnect(_join_failed)
+	session_instance.session_closed.disconnect(_session_closed)
+	session_instance.hosting_stopped.disconnect(_hosting_stopped)
 
 func _on_join_succeeded(assigned_identifier: int) -> void:
-	unique_identifier = assigned_identifier
-	status = MultiplayerPeer.CONNECTION_CONNECTED
+	_unique_identifier = assigned_identifier
+	_status = MultiplayerPeer.CONNECTION_CONNECTED
 	peer_connected.emit(1)
 
 func _on_session_lost() -> void:
-	status = MultiplayerPeer.CONNECTION_DISCONNECTED
+	_status = MultiplayerPeer.CONNECTION_DISCONNECTED
 	peer_disconnected.emit(1)
 
 func _on_data_received(peer_identifier: int, channel: int, payload: PackedByteArray) -> void:
-	if queued_packets.size() >= MAX_QUEUED_PACKETS:
+	if _queued_packets.size() >= MAX_QUEUED_PACKETS:
 		GdLinkCore.log_message(
 			GdLinkCore.LogLevel.WARN, "RPC queue full, dropped packet from %d"%peer_identifier
 			)
 		return
-	queued_packets.append({"peer": peer_identifier, "channel": channel, "payload": payload})
+	_queued_packets.append({"peer": peer_identifier, "channel": channel, "payload": payload})
 
 func _resolve_recipients() -> Array[int]:
+	if _session == null: return []
 	var recipients: Array[int] = []
-	if not session.is_hosting:
+	if not _session.is_hosting:
 		recipients.append(1)
 		return recipients
-	if target_peer_identifier > 0:
-		recipients.append(target_peer_identifier)
+	if _target_peer_identifier > 0:
+		recipients.append(_target_peer_identifier)
 		return recipients
-	for peer in session.get_authenticated_peers():
-		if target_peer_identifier == 0 or peer.peer_identifier != -target_peer_identifier:
+	for peer in _session.get_authenticated_peers():
+		if _target_peer_identifier == 0 or peer.peer_identifier != -_target_peer_identifier:
 			recipients.append(peer.peer_identifier)
 	return recipients
 
 func _put_packet_script(buffer: PackedByteArray) -> Error:
+	if _session == null: return ERR_UNAVAILABLE
 	var reliable := transfer_mode != MultiplayerPeer.TRANSFER_MODE_UNRELIABLE
 	for recipient in _resolve_recipients():
-		session.send_data(recipient, transfer_channel, buffer, reliable)
+		_session.send_data(recipient, transfer_channel, buffer, reliable)
 	return OK
 
 func _get_packet_script() -> PackedByteArray:
-	if !queued_packets.is_empty():
-		current_packet = queued_packets.pop_front()
+	if !_queued_packets.is_empty():
+		_current_packet = _queued_packets.pop_front()
 	else:
-		current_packet = {}
-	return current_packet.get("payload", PackedByteArray())
+		_current_packet = {}
+	return _current_packet.get("payload", PackedByteArray())
 
 func _get_available_packet_count() -> int:
-	return queued_packets.size()
+	return _queued_packets.size()
 
 func _peek_packet() -> Dictionary:
-	if not current_packet.is_empty():
-		return current_packet
-	if queued_packets.is_empty():
+	if not _current_packet.is_empty():
+		return _current_packet
+	if _queued_packets.is_empty():
 		return {}
-	return queued_packets[0]
+	return _queued_packets[0]
 
 func _get_packet_peer() -> int:
 	return _peek_packet().get("peer", 0)
@@ -100,18 +113,18 @@ func _get_max_packet_size() -> int:
 	return GdLinkCore.MAX_PAYLOAD_BYTES
 
 func _get_unique_id() -> int:
-	if session.is_hosting:
+	if _session != null && _session.is_hosting:
 		return GdLinkCore.HOST_PEER_IDENTIFIER
 	else:
-		return unique_identifier
+		return _unique_identifier
 
 func _get_connection_status() -> MultiplayerPeer.ConnectionStatus:
-	if session != null && session.is_hosting:
+	if _session != null && _session.is_hosting:
 		return MultiplayerPeer.CONNECTION_CONNECTED
-	return status
+	return _status
 
 func _is_server() -> bool:
-	return session != null && session.is_hosting
+	return _session != null && _session.is_hosting
 
 func _is_server_relay_supported() -> bool:
 	return false
@@ -120,7 +133,7 @@ func _poll() -> void:
 	pass
 
 func _set_target_peer(peer_identifier: int) -> void:
-	target_peer_identifier = peer_identifier
+	_target_peer_identifier = peer_identifier
 
 func _get_transfer_mode() -> MultiplayerPeer.TransferMode:
 	return _transfer_mode
@@ -135,13 +148,30 @@ func _set_transfer_channel(channel: int) -> void:
 	_transfer_channel = channel
 
 func _set_refuse_new_connections(refuse: bool) -> void:
-	refuse_connections = refuse
+	_refuse_connections = refuse
 
 func _is_refusing_new_connections() -> bool:
-	return refuse_connections
+	return _refuse_connections
 
 func _disconnect_peer(peer_identifier: int, _force: bool) -> void:
-	session.kick(peer_identifier, GdLinkCore.DisconnectReason.KICKED)
+	if _session == null: return
+	_session.kick(peer_identifier, GdLinkCore.DisconnectReason.KICKED)
 
 func _close() -> void:
-	session.leave()
+	if _session == null: return
+	_session.leave()
+
+func _peer_authenticated(peer: Peer) -> void:
+	peer_connected.emit(peer.peer_identifier)
+
+func _peer_removed(peer: Peer, _reason: GdLinkCore.DisconnectReason) -> void:
+	peer_disconnected.emit(peer.peer_identifier)
+
+func _join_failed(_reason: GdLinkCore.DisconnectReason) -> void:
+		_on_session_lost()
+
+func _session_closed(_reason: GdLinkCore.DisconnectReason) -> void:
+	_on_session_lost()
+
+func _hosting_stopped() -> void:
+	_status = MultiplayerPeer.CONNECTION_DISCONNECTED
