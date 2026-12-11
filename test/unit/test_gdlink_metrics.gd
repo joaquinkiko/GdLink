@@ -196,7 +196,7 @@ func test_forget_peer_drops_window_and_restarts_baseline() -> void:
 	assert_true(_metrics.get_snapshot(2).is_empty())
 	assert_true(_metrics.sample_peer(transport, 2).is_empty())
 
-func test_set_mode_clears_all_windows() -> void:
+func test_set_mode_clears_all__windows() -> void:
 	_metrics.set_mode(GdLinkMetrics.Mode.RTT_ONLY)
 	transport.set_link(2, 40.0, 0.0)
 	_sample_after_baseline(2)
@@ -207,16 +207,16 @@ func test_default_mode_is_off() -> void:
 	session.host(FAKE_PORT)
 	_authenticate_peer(4)
 	_tick(5.0)
-	assert_true(session._metrics.windows.is_empty())
+	assert_true(session._metrics._windows.is_empty())
 
 func test_tick_waits_for_one_full_interval() -> void:
 	session.host(FAKE_PORT)
 	_authenticate_peer(4)
 	session.set_metrics_mode(GdLinkMetrics.Mode.DATA_IO_ONLY)
 	_tick(0.9)
-	assert_true(session._metrics.windows.is_empty())
+	assert_true(session._metrics._windows.is_empty())
 	_tick(0.2)
-	assert_true(session._metrics.windows.has(4))
+	assert_true(session._metrics._windows.has(4))
 
 func test_sampled_metrics_emitted_per_authenticated_peer() -> void:
 	session.host(FAKE_PORT)
@@ -236,7 +236,7 @@ func test_unauthenticated_peer_is_not_sampled() -> void:
 	session.set_metrics_mode(GdLinkMetrics.Mode.DATA_IO_ONLY)
 	_tick(1.0)
 	_tick(1.0)
-	assert_false(session._metrics.windows.has(9))
+	assert_false(session._metrics._windows.has(9))
 
 func test_client_samples_host_link() -> void:
 	session.join(FAKE_ADDRESS)
@@ -273,9 +273,9 @@ func test_host_restart_clears_metrics_state() -> void:
 	_tick(1.0)
 	_tick(1.0)
 	session.host(FAKE_PORT)
-	assert_true(session._metrics.windows.is_empty())
+	assert_true(session._metrics._windows.is_empty())
 
-func test_off_mode_stops_sampling_and_clears_windows() -> void:
+func test_off_mode_stops_sampling_and_clears__windows() -> void:
 	session.host(FAKE_PORT)
 	_authenticate_peer(4)
 	session.set_metrics_mode(GdLinkMetrics.Mode.DATA_IO_ONLY)
@@ -284,4 +284,4 @@ func test_off_mode_stops_sampling_and_clears_windows() -> void:
 	session.set_metrics_mode(GdLinkMetrics.Mode.OFF)
 	assert_true(session.get_metrics(4).is_empty())
 	_tick(5.0)
-	assert_true(session._metrics.windows.is_empty())
+	assert_true(session._metrics._windows.is_empty())

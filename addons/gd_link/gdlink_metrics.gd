@@ -15,7 +15,7 @@ const FLAG_LOSS := 2
 const FLAG_DATA_IO := 4
 const RING_SLOTS := 10
 const SAMPLE_INTERVAL_SECONDS := 1.0
-const TRAFFIC_KEYS: Array[String] = ["packets_in", "packets_out", "bytes_in", "bytes_out"]
+const TRAFFIC_KEYS: PackedStringArray = ["packets_in", "packets_out", "bytes_in", "bytes_out"]
 
 ## Per-peer ring and baseline totals used for deltas.
 class PeerWindow extends RefCounted:
@@ -23,46 +23,46 @@ class PeerWindow extends RefCounted:
 	var write_index := 0
 	var baseline: Dictionary = {}
 
-var flags := 0
-var windows: Dictionary = {}
+var _flags := 0
+var _windows: Dictionary = {}
 
 func set_mode(mode: Mode) -> void:
-	flags = _flags_for_mode(mode)
+	_flags = __flags_for_mode(mode)
 	clear()
 
 func is_enabled() -> bool:
-	return flags != 0
+	return _flags != 0
 
-## Drops all windows and baselines.
+## Drops all _windows and baselines.
 func clear() -> void:
-	windows.clear()
+	_windows.clear()
 
 func forget_peer(peer_identifier: int) -> void:
-	windows.erase(peer_identifier)
+	_windows.erase(peer_identifier)
 
 ## Samples one peer. Returns this tick's values: packets_in/out and bytes_in/out as
 ## per-second rates, plus rtt_msec and loss when enabled. Empty on the baseline tick.
 func sample_peer(transport: Transport, peer_identifier: int) -> Dictionary:
 	if not is_enabled(): return {}
-	var window: PeerWindow = windows.get(peer_identifier)
+	var window: PeerWindow = _windows.get(peer_identifier)
 	if window == null:
 		window = _create_window()
-		windows[peer_identifier] = window
+		_windows[peer_identifier] = window
 	var totals := _read_totals(transport, peer_identifier)
 	var previous := window.baseline
 	window.baseline = totals
 	if previous.is_empty(): return {}
 	var sample := {}
-	if flags & FLAG_DATA_IO:
+	if _flags & FLAG_DATA_IO:
 		sample.merge(_traffic_rates(previous, totals))
-	if flags & (FLAG_RTT | FLAG_LOSS):
+	if _flags & (FLAG_RTT | FLAG_LOSS):
 		sample.merge(_link_quality(transport, peer_identifier))
 	_push(window, sample)
 	return sample
 
 ## Returns {latest, average, min, max}, each keyed by metric name. Empty if unknown peer.
 func get_snapshot(peer_identifier: int) -> Dictionary:
-	var window: PeerWindow = windows.get(peer_identifier)
+	var window: PeerWindow = _windows.get(peer_identifier)
 	if window == null: return {}
 	var latest_index := (window.write_index + RING_SLOTS - 1) % RING_SLOTS
 	var sums := {}
@@ -86,7 +86,7 @@ func get_snapshot(peer_identifier: int) -> Dictionary:
 		averages[key] = sums[key] / counts[key]
 	return {"latest": window.samples[latest_index], "average": averages, "min": minimums, "max": maximums}
 
-static func _flags_for_mode(mode: Mode) -> int:
+static func __flags_for_mode(mode: Mode) -> int:
 	match mode:
 		Mode.RTT_ONLY: return FLAG_RTT
 		Mode.QUALITY_ONLY: return FLAG_RTT | FLAG_LOSS
@@ -125,8 +125,8 @@ func _link_quality(transport: Transport, peer_identifier: int) -> Dictionary:
 	var quality := {}
 	if stats.is_empty():
 		return quality
-	if flags & FLAG_RTT:
+	if _flags & FLAG_RTT:
 		quality["rtt_msec"] = stats.get("rtt_msec", 0.0)
-	if flags & FLAG_LOSS:
+	if _flags & FLAG_LOSS:
 		quality["loss"] = stats.get("loss", 0.0)
 	return quality
