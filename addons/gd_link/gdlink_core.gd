@@ -78,6 +78,7 @@ static func load_settings() -> void:
 	scene_load_timeout_seconds = ProjectSettings.get_setting(SETTING_SCENE_LOAD_TIMEOUT_SECONDS, 30.0)
 	authentication_attempts_per_minute = ProjectSettings.get_setting(SETTING_AUTHENTICATION_ATTEMPTS_PER_MINUTE, 5)
 	configure_logging()
+	log_message(LogLevel.DEBUG, "Core settings loaded")
 
 static func configure_logging() -> void:
 	current_level = int(ProjectSettings.get_setting(SETTING_LOG_LEVEL, LogLevel.INFO))
@@ -85,7 +86,12 @@ static func configure_logging() -> void:
 	for argument in OS.get_cmdline_user_args():
 		if argument.begins_with(CLI_LOG_PREFIX):
 			var parsed_level := parse_level(argument.trim_prefix(CLI_LOG_PREFIX))
-			if parsed_level >= 0: current_level = parsed_level
+			if parsed_level >= 0:
+				current_level = parsed_level
+				log_message(LogLevel.INFO,
+					"Log level set to %s from command line"%LogLevel.keys()[current_level])
+			else:
+				log_message(LogLevel.WARN, "Unknown command line log level: %s"%argument)
 
 static func parse_level(level_name: String) -> int:
 	var key := level_name.to_upper()

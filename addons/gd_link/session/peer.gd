@@ -17,3 +17,4 @@ func is_authenticated() -> bool:
 
 func mark_authenticated() -> void:
 	state = State.AUTHENTICATED
+	GdLinkCore.log_message(GdLinkCore.LogLevel.TRACE, "Peer %d authenticated"%peer_identifier)

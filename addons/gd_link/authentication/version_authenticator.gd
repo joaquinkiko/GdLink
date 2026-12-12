@@ -13,12 +13,16 @@ func build_hello() -> PackedByteArray:
 
 func verify_hello(_identity: String, payload: PackedByteArray) -> GdLinkCore.DisconnectReason:
 	if payload.size() < HELLO_BYTES:
+		GdLinkCore.log_message(GdLinkCore.LogLevel.DEBUG, "Hello malformed, %d bytes"%payload.size())
 		return GdLinkCore.DisconnectReason.AUTH_REJECT_MALFORMED
 	if payload.slice(0, HASH_BYTES) != _get_project_name_hash():
+		GdLinkCore.log_message(GdLinkCore.LogLevel.DEBUG, "Hello game name mismatch")
 		return GdLinkCore.DisconnectReason.AUTH_REJECT_GAME_MISMATCH
 	if payload.slice(HASH_BYTES, HASH_BYTES * 2) != _get_project_version_hash():
+		GdLinkCore.log_message(GdLinkCore.LogLevel.DEBUG, "Hello version mismatch")
 		return GdLinkCore.DisconnectReason.AUTH_REJECT_VERSION_MISMATCH
 	if payload.slice(HASH_BYTES * 2, HELLO_BYTES) != _get_dlc_hash():
+		GdLinkCore.log_message(GdLinkCore.LogLevel.DEBUG, "Hello DLC mismatch")
 		return GdLinkCore.DisconnectReason.AUTH_REJECT_DLC_MISMATCH
 	# Passed all tests
 	return GdLinkCore.DisconnectReason.NONE

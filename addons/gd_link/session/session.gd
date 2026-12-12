@@ -138,8 +138,10 @@ func setup(transport_instance: Transport, authenticator_instance: Authenticator 
 		_transport.join_failed.disconnect(join_failed.emit)
 		_transport.data_received.disconnect(_on_data_received)
 	_transport = transport_instance
+	GdLinkCore.log_message(GdLinkCore.LogLevel.DEBUG, "Transport bound to session")
 	if authenticator_instance != null:
 		_authenticator = authenticator_instance
+		GdLinkCore.log_message(GdLinkCore.LogLevel.DEBUG, "Authenticator replaced")
 	_transport.peer_connected.connect(_on_peer_connected)
 	_transport.peer_disconnected.connect(_on_peer_disconnected)
 	_transport.control_received.connect(_on_control_received)
@@ -158,7 +160,13 @@ func host(bind_address: String) -> Error:
 	_load_bans()
 	_host_peer = Peer.new(GdLinkCore.HOST_PEER_IDENTIFIER, "")
 	_host_peer.mark_authenticated()
-	return _transport.host(bind_address)
+	var error := _transport.host(bind_address)
+	if error == OK:
+		GdLinkCore.log_message(GdLinkCore.LogLevel.INFO, "Hosting on %s"%bind_address)
+	else:
+		GdLinkCore.log_message(GdLinkCore.LogLevel.ERROR,
+			"Host on %s failed: %s"%[bind_address, error_string(error)])
+	return error
 
 ## Joins the host at join_address. Returns the _transport's error code.
 func join(join_address: String) -> Error:
@@ -172,12 +180,19 @@ func join(join_address: String) -> Error:
 	_clear_client_meta()
 	_scene_gate.close()
 	_clear_deferred()
-	return _transport.join(join_address)
+	var error := _transport.join(join_address)
+	if error == OK:
+		GdLinkCore.log_message(GdLinkCore.LogLevel.INFO, "Joining %s"%join_address)
+	else:
+		GdLinkCore.log_message(GdLinkCore.LogLevel.ERROR,
+			"Join to %s failed: %s"%[join_address, error_string(error)])
+	return error
 
 ## Client: closes the session with DisconnectReason.VOLUNTARY.
 func leave() -> void:
 	if _is_hosting || _transport == null:
 		return
+	GdLinkCore.log_message(GdLinkCore.LogLevel.INFO, "Leaving session")
 	_transport.close(GdLinkCore.DisconnectReason.VOLUNTARY)
 
 ## Host: disconnects all _peers. Host state resets after the last peer disconnect event.
@@ -185,6 +200,7 @@ func stop_hosting() -> void:
 	if not _is_hosting || _is_stopping_host:
 		return
 	_is_stopping_host = true
+	GdLinkCore.log_message(GdLinkCore.LogLevel.INFO, "Stopping host with %d peers"%_peers.size())
 	_transport.close(GdLinkCore.DisconnectReason.VOLUNTARY)
 	if _peers.is_empty():
 		_finish_hosting()
@@ -192,22 +208,30 @@ func stop_hosting() -> void:
 ## Host: disconnects a peer with reason. No-op on clients.
 func kick(peer_identifier: int, reason: GdLinkCore.DisconnectReason) -> void:
 	if _is_hosting:
+		GdLinkCore.log_message(GdLinkCore.LogLevel.DEBUG,
+			"Kicking peer %d, reason %d"%[peer_identifier, reason])
 		_transport.disconnect_peer(peer_identifier, reason)
 
 
 ## Host: opens a scene barrier. Returns ERR_BUSY while one is open.
 func swap_scene(scene: String, args: Dictionary, timeout_seconds := GdLinkCore.scene_load_timeout_seconds) -> Error:
 	if !_is_hosting:
+		GdLinkCore.log_message(GdLinkCore.LogLevel.WARN, "Scene swap refused, not hosting")
 		return ERR_UNAUTHORIZED
 	if _scene_gate.is_open:
+		GdLinkCore.log_message(GdLinkCore.LogLevel.WARN,
+			"Scene swap to %s refused, barrier open"%scene)
 		return ERR_BUSY
 	if not (SceneCodec.is_valid_scene(scene) && SceneCodec.is_valid_args(args)):
+		GdLinkCore.log_message(GdLinkCore.LogLevel.WARN, "Scene swap refused, invalid input")
 		return ERR_INVALID_PARAMETER
 	var members: Array[int] = [GdLinkCore.HOST_PEER_IDENTIFIER]
 	for peer: Peer in get_authenticated_peers():
 		members.append(peer.peer_identifier)
 	_scene_gate.begin_swap(scene, args, members)
 	_scene_timeout_seconds = timeout_seconds
+	GdLinkCore.log_message(GdLinkCore.LogLevel.INFO,
+		"Scene swap epoch %d to %s"%[_scene_gate.epoch, scene])
 	_broadcast_scene_set()
 	for peer: Peer in get_authenticated_peers():
 		_start_load_timeout(peer.peer_identifier)
@@ -222,6 +246,8 @@ func confirm_scene_loaded() -> void:
 	if _is_hosting:
 		_confirm_scene(GdLinkCore.HOST_PEER_IDENTIFIER, _scene_gate.epoch)
 	elif _scene_gate.is_open:
+		GdLinkCore.log_message(GdLinkCore.LogLevel.DEBUG,
+			"Confirming scene epoch %d"%_scene_gate.epoch)
 		_transport.send_control(GdLinkCore.HOST_PEER_IDENTIFIER,
 			SceneCodec.encode_confirm(GdLinkCore.ControlMessage.SCENE_LOADED, _scene_gate.epoch))
 
@@ -233,12 +259,14 @@ func get_server_meta() -> Dictionary:
 ## Host: sets a server meta value. Stores a deep copy so caller mutations cannot desync clients.
 func set_server_meta(key: StringName, value: Variant) -> void:
 	if not _can_write_meta() or not MetaCodec.is_valid_key(key) or not MetaCodec.is_valid_value(value): return
+	GdLinkCore.log_message(GdLinkCore.LogLevel.DEBUG, "Server meta set: %s"%key)
 	_server_meta[key] = bytes_to_var(var_to_bytes(value))
 	_queue_meta(0, key, MetaCodec.encode_set(GdLinkCore.ControlMessage.META_SERVER_SET, 0, key, value))
 
 ## Host: erases a server meta key if present.
 func erase_server_meta(key: StringName) -> void:
 	if _can_write_meta() and _server_meta.erase(key):
+		GdLinkCore.log_message(GdLinkCore.LogLevel.DEBUG, "Server meta erased: %s"%key)
 		_queue_meta(0, key, MetaCodec.encode_erase(GdLinkCore.ControlMessage.META_SERVER_ERASE, 0, key))
 
 ## Returns peer meta for peer_identifier. Host reads authority, client reads its mirror.
@@ -254,6 +282,8 @@ func set_peer_meta(peer_identifier: int, key: StringName, value: Variant) -> voi
 	var owner := _get_meta_owner(peer_identifier)
 	if not _can_write_meta() or owner == null or not owner.is_authenticated(): return
 	if not MetaCodec.is_valid_key(key) or not MetaCodec.is_valid_value(value): return
+	GdLinkCore.log_message(GdLinkCore.LogLevel.DEBUG,
+		"Peer meta set on %d: %s"%[peer_identifier, key])
 	owner.meta[key] = bytes_to_var(var_to_bytes(value))
 	_queue_meta(owner.peer_identifier, key, MetaCodec.encode_set(GdLinkCore.ControlMessage.META_PEER_SET, owner.peer_identifier, key, value))
 
@@ -261,6 +291,8 @@ func set_peer_meta(peer_identifier: int, key: StringName, value: Variant) -> voi
 func erase_peer_meta(peer_identifier: int, key: StringName) -> void:
 	var owner := _get_meta_owner(peer_identifier)
 	if _can_write_meta() and owner != null and owner.meta.erase(key):
+		GdLinkCore.log_message(GdLinkCore.LogLevel.DEBUG,
+			"Peer meta erased on %d: %s"%[peer_identifier, key])
 		_queue_meta(owner.peer_identifier, key, MetaCodec.encode_erase(GdLinkCore.ControlMessage.META_PEER_ERASE, owner.peer_identifier, key))
 
 ## Host: bans the peer's identity for duration_seconds (<= 0 is permanent) and disconnects it.
@@ -268,6 +300,8 @@ func ban_peer(identity: String, duration_seconds: int = GdLinkCore.DEFAULT_BAN_D
 	if not _is_hosting: return
 	if not _banned_identities.has(identity):
 		_banned_identities[identity] = _get_ban_expiry(duration_seconds)
+		GdLinkCore.log_message(GdLinkCore.LogLevel.INFO,
+			"Banned %s for %d s"%[identity, duration_seconds])
 		_save_bans()
 	for peer: Peer in get_authenticated_peers():
 		if peer.identity == identity:
@@ -278,6 +312,7 @@ func unban_peer(identity: String) -> void:
 	if _is_hosting && _banned_identities.has(identity):
 		_banned_identities.erase(identity)
 		_save_bans()
+		GdLinkCore.log_message(GdLinkCore.LogLevel.INFO, "Unbanned %s"%identity)
 
 ## Host: returns readonly dictionary of currently banned _peers with ban expiration times.
 func get_banned_peers() -> Dictionary[String, int]:
@@ -310,6 +345,7 @@ func _is_banned(identity: String) -> bool:
 	var expiry: float = _banned_identities[identity]
 	if expiry != BAN_PERMANENT && Time.get_unix_time_from_system() >= expiry:
 		_banned_identities.erase(identity)
+		GdLinkCore.log_message(GdLinkCore.LogLevel.DEBUG, "Ban on %s expired"%identity)
 		return false
 	return true
 
@@ -337,11 +373,15 @@ func _load_bans() -> void:
 			continue
 		if expiry == BAN_PERMANENT or now < expiry:
 			_banned_identities[identity] = float(expiry)
+	GdLinkCore.log_message(GdLinkCore.LogLevel.INFO,
+		"Loaded %d bans"%_banned_identities.size())
 
 ## Host: writes the ban list to ban_save_path.
 func _save_bans() -> void:
 	if ban_save_path.is_empty():
 		return
+	GdLinkCore.log_message(GdLinkCore.LogLevel.DEBUG,
+		"Saving %d bans to %s"%[_banned_identities.size(), ban_save_path])
 	var temp_path := ban_save_path + ".tmp"
 	var file := FileAccess.open(temp_path, FileAccess.WRITE)
 	if file == null:
@@ -373,7 +413,12 @@ func _save_bans() -> void:
 func send_data(peer_identifier: int, channel: int, payload: PackedByteArray, reliable: bool) -> void:
 	if _transport == null:
 		return
-	if not _is_channel_allowed(channel) || payload.size() > GdLinkCore.MAX_PAYLOAD_BYTES:
+	if not _is_channel_allowed(channel):
+		GdLinkCore.log_message(GdLinkCore.LogLevel.WARN, "Send dropped, channel %d invalid"%channel)
+		return
+	if payload.size() > GdLinkCore.MAX_PAYLOAD_BYTES:
+		GdLinkCore.log_message(GdLinkCore.LogLevel.WARN,
+			"Send dropped, %d bytes over max %d"%[payload.size(), GdLinkCore.MAX_PAYLOAD_BYTES])
 		return
 	if not _is_peer_reachable(peer_identifier):
 		return
@@ -390,6 +435,8 @@ func send_data(peer_identifier: int, channel: int, payload: PackedByteArray, rel
 
 func _on_data_received(peer_identifier: int, channel: int, payload: PackedByteArray) -> void:
 	if not _is_channel_allowed(channel):
+		GdLinkCore.log_message(GdLinkCore.LogLevel.WARN,
+			"Inbound data from %d dropped, channel %d invalid"%[peer_identifier, channel])
 		return
 	if _scene_gate.is_open:
 		_defer(_deferred_inbound, {"peer": peer_identifier, "channel": channel, "payload": payload})
@@ -407,6 +454,8 @@ func _is_peer_reachable(peer_identifier: int) -> bool:
 ## Queues an entry, or emits data_dropped if the queue is full.
 func _defer(queue: Array[Dictionary], entry: Dictionary) -> void:
 	if queue.size() >= MAX_DEFERRED_DATA:
+		GdLinkCore.log_message(GdLinkCore.LogLevel.WARN,
+			"Deferred queue full, dropped packet from %d on %d"%[entry["peer"], entry["channel"]])
 		data_dropped.emit(entry["peer"], entry["channel"])
 		return
 	queue.append(entry)
@@ -417,6 +466,8 @@ func _flush_deferred() -> void:
 	var inbound := _deferred_inbound.duplicate()
 	_deferred_sends.clear()
 	_deferred_inbound.clear()
+	GdLinkCore.log_message(GdLinkCore.LogLevel.DEBUG,
+		"Flushing %d sends, %d inbound"%[outbound.size(), inbound.size()])
 	for entry: Dictionary in outbound:
 		send_data(entry["peer"], entry["channel"], entry["payload"], entry["reliable"])
 	for entry: Dictionary in inbound:
@@ -440,10 +491,13 @@ func _on_peer_connected(peer_identifier: int) -> void:
 	var peer := Peer.new(peer_identifier, _transport.get_identity(peer_identifier))
 	peer.state = Peer.State.AWAITING_HELLO
 	_peers[peer_identifier] = peer
+	GdLinkCore.log_message(GdLinkCore.LogLevel.DEBUG,
+		"Peer %d connected, awaiting hello"%peer_identifier)
 	get_tree().create_timer(GdLinkCore.authentication_timeout_seconds).timeout.connect(
 		_on_authentication_timeout.bind(peer_identifier))
 
 func _on_join_succeeded(server_peer_identifier: int) -> void:
+	GdLinkCore.log_message(GdLinkCore.LogLevel.DEBUG, "Transport joined, sending hello")
 	_transport.send_control(server_peer_identifier, _build_hello_message())
 
 func _build_hello_message() -> PackedByteArray:
@@ -457,6 +511,8 @@ func _on_control_received(peer_identifier: int, payload: PackedByteArray) -> voi
 	if _is_hosting:
 		if get_peer(peer_identifier) == null: return
 		if not _is_valid_client_message(peer_identifier, message_type, payload.size()):
+			GdLinkCore.log_message(GdLinkCore.LogLevel.WARN,
+				"Peer %d sent malformed control %d"%[peer_identifier, message_type])
 			_transport.disconnect_peer(peer_identifier, GdLinkCore.DisconnectReason.AUTH_REJECT_MALFORMED)
 			return
 		if message_type == GdLinkCore.ControlMessage.SCENE_LOADED:
@@ -466,6 +522,7 @@ func _on_control_received(peer_identifier: int, payload: PackedByteArray) -> voi
 	elif message_type == ACCEPT_BYTE and payload.size() == ACCEPT_SIZE:
 		_is_client_authenticated = true
 		_local_identifier = payload.decode_u32(1)
+		GdLinkCore.log_message(GdLinkCore.LogLevel.INFO, "Join accepted as peer %d"%_local_identifier)
 		join_succeeded.emit(_local_identifier)
 	elif _is_client_authenticated and peer_identifier == GdLinkCore.HOST_PEER_IDENTIFIER:
 		_handle_host_message(payload)
@@ -511,19 +568,25 @@ func _handle_client_control(peer_identifier: int, message_type: int, body: Packe
 	if message_type == GdLinkCore.ControlMessage.HELLO:
 		_handle_hello(peer, body)
 	elif peer.state == Peer.State.AWAITING_HELLO:
+		GdLinkCore.log_message(GdLinkCore.LogLevel.WARN,
+			"Peer %d sent control %d before hello"%[peer_identifier, message_type])
 		_transport.disconnect_peer(peer_identifier, GdLinkCore.DisconnectReason.AUTH_REJECT_GAME_MISMATCH)
 
 ## Host: verifies the hello once. Replays from authenticated _peers are ignored.
 func _handle_hello(peer: Peer, body: PackedByteArray) -> void:
 	if peer.state != Peer.State.AWAITING_HELLO: return
 	if _is_banned(peer.identity):
+		GdLinkCore.log_message(GdLinkCore.LogLevel.WARN, "Rejected banned peer %s"%peer.identity)
 		_transport.disconnect_peer(peer.peer_identifier, GdLinkCore.DisconnectReason.AUTH_REJECT_BANNED)
 		return
 	if _is_rate_limited(peer.identity):
+		GdLinkCore.log_message(GdLinkCore.LogLevel.WARN, "Rate limited peer %s"%peer.identity)
 		_transport.disconnect_peer(peer.peer_identifier, GdLinkCore.DisconnectReason.AUTH_REJECT_RATE_LIMITED)
 		return
 	var reason := _authenticator.verify_hello(peer.identity, body)
 	if reason != GdLinkCore.DisconnectReason.NONE:
+		GdLinkCore.log_message(GdLinkCore.LogLevel.WARN,
+			"Hello from %s rejected, reason %d"%[peer.identity, reason])
 		_record_failed_connect_attempt(peer.identity)
 		_transport.disconnect_peer(peer.peer_identifier, reason)
 		return
@@ -534,14 +597,19 @@ func _handle_hello(peer: Peer, body: PackedByteArray) -> void:
 				GdLinkCore.LogLevel.WARN, "%s is reserved meta key and must be a bool"%META_KEY_PRIVATE_SESSION
 				)
 		elif is_private_session:
+			GdLinkCore.log_message(GdLinkCore.LogLevel.WARN,
+				"Rejected peer %d, private session"%peer.peer_identifier)
 			_transport.disconnect_peer(peer.peer_identifier, GdLinkCore.DisconnectReason.AUTH_REJECT_PRIVATE_SESSION)
 			return
 	if _is_session_full():
+		GdLinkCore.log_message(GdLinkCore.LogLevel.WARN,
+			"Rejected peer %d, session full"%peer.peer_identifier)
 		_transport.disconnect_peer(peer.peer_identifier, GdLinkCore.DisconnectReason.AUTH_REJECT_FULL_SESSION)
 		return
 	peer.mark_authenticated()
 	_transport.send_control(peer.peer_identifier, _build_accept(peer.peer_identifier))
 	_send_meta_snapshot(peer.peer_identifier)
+	GdLinkCore.log_message(GdLinkCore.LogLevel.INFO, "Peer %d authenticated"%peer.peer_identifier)
 	peer_authenticated.emit(peer)
 
 ## Host: returns identity's failed attempts still inside the window.
@@ -567,12 +635,16 @@ func _record_failed_connect_attempt(identity: String) -> void:
 func _on_authentication_timeout(peer_identifier: int) -> void:
 	var peer: Peer = _peers.get(peer_identifier)
 	if peer != null and peer.state == Peer.State.AWAITING_HELLO:
+		GdLinkCore.log_message(GdLinkCore.LogLevel.WARN,
+			"Peer %d timed out awaiting hello"%peer_identifier)
 		_transport.disconnect_peer(peer_identifier, GdLinkCore.DisconnectReason.AUTH_REJECT_TIMEOUT)
 
 func _on_peer_disconnected(peer_identifier: int, reason: GdLinkCore.DisconnectReason) -> void:
 	if _is_hosting:
 		var peer: Peer = _peers.get(peer_identifier)
 		_peers.erase(peer_identifier)
+		GdLinkCore.log_message(GdLinkCore.LogLevel.DEBUG,
+			"Peer %d removed, reason %d"%[peer_identifier, reason])
 		_metrics.forget_peer(peer_identifier)
 		if peer != null:
 			_clear_peer_meta(peer)
@@ -587,8 +659,10 @@ func _on_peer_disconnected(peer_identifier: int, reason: GdLinkCore.DisconnectRe
 		_clear_deferred()
 		_metrics.forget_peer(GdLinkCore.HOST_PEER_IDENTIFIER)
 		_clear_client_meta()
+		GdLinkCore.log_message(GdLinkCore.LogLevel.INFO, "Session closed, reason %d"%reason)
 		session_closed.emit(reason)
 	else:
+		GdLinkCore.log_message(GdLinkCore.LogLevel.WARN, "Join failed, reason %d"%reason)
 		join_failed.emit(reason)
 
 func _build_accept(assigned_identifier: int) -> PackedByteArray:
@@ -626,6 +700,8 @@ func _flush_meta() -> void:
 
 ## Host: queues erasure of every key a client may hold for a removed peer, and drops its pending sets.
 func _clear_peer_meta(peer: Peer) -> void:
+	GdLinkCore.log_message(GdLinkCore.LogLevel.DEBUG,
+		"Clearing meta of peer %d"%peer.peer_identifier)
 	var keys: Array = peer.meta.keys()
 	keys.append_array(_pending_meta.get(peer.peer_identifier, {}).keys())
 	_pending_meta.erase(peer.peer_identifier)
@@ -634,6 +710,8 @@ func _clear_peer_meta(peer: Peer) -> void:
 
 ## Host: sends full meta state to one newly authenticated peer, then the end marker.
 func _send_meta_snapshot(peer_identifier: int) -> void:
+	GdLinkCore.log_message(GdLinkCore.LogLevel.DEBUG,
+		"Sending meta snapshot to %d"%peer_identifier)
 	if _scene_gate.is_open:
 		_transport.send_control(peer_identifier,
 			SceneCodec.encode_set(_scene_gate.epoch, _scene_gate.current_scene, _scene_gate.current_args))
@@ -651,7 +729,9 @@ func _send_meta_snapshot(peer_identifier: int) -> void:
 ## Client: applies one host meta message to the local mirror.
 func _handle_host_meta(payload: PackedByteArray) -> void:
 	var message := MetaCodec.decode(payload)
-	if message.is_empty(): return
+	if message.is_empty():
+		GdLinkCore.log_message(GdLinkCore.LogLevel.WARN, "Malformed meta from host")
+		return
 	var key: StringName = message.get("key", &"")
 	match message["type"]:
 		GdLinkCore.ControlMessage.META_SERVER_SET:
@@ -711,6 +791,7 @@ func _check_scene_barrier() -> void:
 	if !_scene_gate.is_complete():
 		return
 	var completed_epoch := _scene_gate.epoch
+	GdLinkCore.log_message(GdLinkCore.LogLevel.DEBUG, "Scene epoch %d complete"%completed_epoch)
 	_scene_gate.close()
 	var message := SceneCodec.encode_confirm(GdLinkCore.ControlMessage.SCENE_READY, completed_epoch)
 	for peer: Peer in get_authenticated_peers():
@@ -720,6 +801,8 @@ func _check_scene_barrier() -> void:
 
 func _confirm_scene(peer_identifier: int, confirm_epoch: int) -> void:
 	if _scene_gate.confirm(peer_identifier, confirm_epoch):
+		GdLinkCore.log_message(GdLinkCore.LogLevel.DEBUG,
+			"Peer %d confirmed epoch %d"%[peer_identifier, confirm_epoch])
 		_check_scene_barrier()
 
 ## Client: routes host messages to scene or meta handlers.
@@ -735,7 +818,10 @@ func _handle_host_message(payload: PackedByteArray) -> void:
 func _handle_scene_set(payload: PackedByteArray) -> void:
 	var message := SceneCodec.decode(payload)
 	if message.is_empty():
+		GdLinkCore.log_message(GdLinkCore.LogLevel.WARN, "Malformed scene set from host")
 		return
+	GdLinkCore.log_message(GdLinkCore.LogLevel.INFO,
+		"Host set scene %s, epoch %d"%[message["scene"], message["epoch"]])
 	_scene_gate.adopt_swap(message["epoch"], message["scene"], message["args"], _local_identifier)
 	scene_changed.emit(message["scene"], message["args"])
 
@@ -746,12 +832,15 @@ func _handle_scene_ready(payload: PackedByteArray) -> void:
 		return
 	_scene_gate.close()
 	_flush_deferred()
+	GdLinkCore.log_message(GdLinkCore.LogLevel.DEBUG, "Scene epoch %d ready"%message["epoch"])
 	scene_ready.emit(message["epoch"])
 
 ## Host: records a client's scene confirm. Duplicates, stale epochs, and unknown senders are ignored.
 func _handle_scene_loaded(peer_identifier: int, payload: PackedByteArray) -> void:
 	var message := SceneCodec.decode(payload)
 	if message.is_empty():
+		GdLinkCore.log_message(GdLinkCore.LogLevel.WARN,
+			"Malformed scene confirm from %d"%peer_identifier)
 		return
 	_confirm_scene(peer_identifier, message["epoch"])
 
@@ -763,12 +852,16 @@ func _start_load_timeout(peer_identifier: int) -> void:
 func _on_scene_load_timeout(timeout_epoch: int, peer_identifier: int) -> void:
 	if not (timeout_epoch == _scene_gate.epoch && _scene_gate.is_pending(peer_identifier)):
 		return
+	GdLinkCore.log_message(GdLinkCore.LogLevel.WARN,
+		"Peer %d missed scene epoch %d load"%[peer_identifier, timeout_epoch])
 	_transport.disconnect_peer(peer_identifier, GdLinkCore.DisconnectReason.SCENE_LOAD_TIMEOUT)
 
 ## Host: emits once per epoch when the host itself is still pending. Takes no other action.
 func _on_host_load_timeout(timeout_epoch: int) -> void:
 	if not (timeout_epoch == _scene_gate.epoch && _scene_gate.is_pending(GdLinkCore.HOST_PEER_IDENTIFIER)):
 		return
+	GdLinkCore.log_message(GdLinkCore.LogLevel.WARN,
+		"Host scene load stalled at epoch %d"%timeout_epoch)
 	scene_load_stalled.emit(timeout_epoch)
 
 func _finish_hosting() -> void:
@@ -781,5 +874,6 @@ func _finish_hosting() -> void:
 	_clear_deferred()
 	_metrics.clear()
 	_banned_identities.clear()
+	GdLinkCore.log_message(GdLinkCore.LogLevel.INFO, "Hosting stopped")
 	hosting_stopped.emit()
 	_failed_attempts.clear()

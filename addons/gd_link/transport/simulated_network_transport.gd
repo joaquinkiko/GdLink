@@ -34,6 +34,8 @@ func _init(inner_transport: Transport, profile: Profile = null, clock: Callable 
 	else:
 		_clock = Callable(Time, "get_ticks_msec")
 	_random.seed = _profile.random_seed
+	GdLinkCore.log_message(GdLinkCore.LogLevel.DEBUG,
+		"Simulated network active, seed %d"%_profile.random_seed)
 	_inner.peer_connected.connect(peer_connected.emit)
 	_inner.peer_disconnected.connect(peer_disconnected.emit)
 	_inner.control_received.connect(control_received.emit)
@@ -69,6 +71,8 @@ func disconnect_peer(peer_identifier: int, reason: GdLinkCore.DisconnectReason) 
 
 ## Discards queued sends, then closes immediately.
 func close(reason: GdLinkCore.DisconnectReason) -> void:
+	GdLinkCore.log_message(GdLinkCore.LogLevel.DEBUG,
+		"Discarding %d queued sends"%_pending.size())
 	_pending.clear()
 	_inner.close(reason)
 
@@ -94,6 +98,8 @@ func get_link_stats(peer_identifier: int) -> Dictionary:
 func _queue_send(peer_identifier: int, reliable: bool, action: Callable) -> void:
 	var delay := _compute_delay()
 	if _random.randf() < _profile.drop_chance:
+		GdLinkCore.log_message(GdLinkCore.LogLevel.TRACE,
+			"Simulated drop to %d, reliable %s"%[peer_identifier, reliable])
 		if not reliable:
 			return
 		delay += RETRANSMIT_PENALTY_MSEC

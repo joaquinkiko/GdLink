@@ -27,9 +27,11 @@ func poll() -> void:
 func host(bind_address: String) -> Error:
 	_port = _get_port(bind_address)
 	if _hosts_by_port.has(_port):
+		GdLinkCore.log_message(GdLinkCore.LogLevel.WARN, "Port %s already hosted"%_port)
 		return ERR_ALREADY_IN_USE
 	_is_hosting = true
 	_hosts_by_port[_port] = self
+	GdLinkCore.log_message(GdLinkCore.LogLevel.INFO, "Local host on port %s"%_port)
 	return OK
 
 func join(join_address: String) -> Error:
@@ -37,6 +39,8 @@ func join(join_address: String) -> Error:
 		return ERR_INVALID_PARAMETER
 	var host_endpoint: OfflineTransport = _hosts_by_port.get(_get_port(join_address))
 	if host_endpoint == null:
+		GdLinkCore.log_message(GdLinkCore.LogLevel.WARN,
+			"No local host on port %s"%_get_port(join_address))
 		return ERR_CANT_CONNECT
 	_host_endpoint = host_endpoint
 	host_endpoint._accept_client(self)
@@ -47,6 +51,8 @@ func disconnect_peer(peer_identifier: int, reason: GdLinkCore.DisconnectReason) 
 	if client == null:
 		return
 	_clients_by_identifier.erase(peer_identifier)
+	GdLinkCore.log_message(GdLinkCore.LogLevel.DEBUG,
+		"Local peer %d disconnected, reason %d"%[peer_identifier, reason])
 	client._push({"type": EventType.DISCONNECT, "peer": GdLinkCore.HOST_PEER_IDENTIFIER, "reason": reason})
 	client._host_endpoint = null
 	_push({"type": EventType.DISCONNECT, "peer": peer_identifier, "reason": reason})
@@ -77,6 +83,8 @@ func _accept_client(client: OfflineTransport) -> void:
 	_next_identifier += 1
 	_clients_by_identifier[peer_identifier] = client
 	client._own_identifier = peer_identifier
+	GdLinkCore.log_message(GdLinkCore.LogLevel.DEBUG,
+		"Local client accepted as peer %d"%peer_identifier)
 	_push({"type": EventType.CONNECT, "peer": peer_identifier})
 	client._push({"type": EventType.JOIN_SUCCEEDED, "peer": GdLinkCore.HOST_PEER_IDENTIFIER})
 

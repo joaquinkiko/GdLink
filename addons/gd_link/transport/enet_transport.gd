@@ -28,24 +28,31 @@ func host(bind_address: String) -> Error:
 	_is_hosting = true
 	_next_identifier = 2 # 1 is reserved for the server in [SceneMultiplayer]
 	var error := _connection.create_host_bound(ANY_ADDRESS, bind_address.to_int(), MAX_PEERS, CHANNEL_COUNT)
-	if error != OK: _destroy_connection()
+	if error != OK:
+		GdLinkCore.log_message(GdLinkCore.LogLevel.ERROR,
+			"ENet host on %s failed: %s"%[bind_address, error_string(error)])
+		_destroy_connection()
 	return error
 
 func join(join_address: String) -> Error:
 	var parts := join_address.rsplit(":", true, 1)
 	if parts.size() != 2:
+		GdLinkCore.log_message(GdLinkCore.LogLevel.WARN, "Invalid ENet address: %s"%join_address)
 		return ERR_INVALID_PARAMETER
 	_destroy_connection()
 	_connection = ENetConnection.new()
 	# Client-side local host, one outgoing peer
 	var error := _connection.create_host(1, CHANNEL_COUNT)
 	if error != OK:
+		GdLinkCore.log_message(GdLinkCore.LogLevel.ERROR,
+			"ENet client host failed: %s"%error_string(error))
 		_destroy_connection()
 		return error
 	_is_hosting = false
 	_next_identifier = 1 # Server is always 1 on the client side
 	var packet_peer := _connection.connect_to_host(parts[0], parts[1].to_int(), CHANNEL_COUNT)
 	if packet_peer == null:
+		GdLinkCore.log_message(GdLinkCore.LogLevel.ERROR, "ENet could not reach %s"%join_address)
 		_destroy_connection()
 		return ERR_CANT_CONNECT
 	return OK
@@ -113,6 +120,7 @@ func _handle_event(event: Array) -> void:
 ## Handle conencted [param packet_peer]
 func _on_connect(packet_peer: ENetPacketPeer) -> void:
 	var peer_identifier := _register(packet_peer)
+	GdLinkCore.log_message(GdLinkCore.LogLevel.DEBUG, "ENet peer %d connected"%peer_identifier)
 	if _is_hosting:
 		peer_connected.emit(peer_identifier)
 	else:
@@ -124,11 +132,14 @@ func _on_disconnect(packet_peer: ENetPacketPeer, remote_reason: int) -> void:
 	var peer_identifier: int = _identifiers_by_packet_peer.get(packet_peer, 0)
 	if peer_identifier == 0:
 		if not _is_hosting && not _is_client_connected:
+			GdLinkCore.log_message(GdLinkCore.LogLevel.WARN, "ENet join failed before connect")
 			join_failed.emit(GdLinkCore.DisconnectReason.TRANSPORT_FAILURE)
 		return
 	var reason: int = local_reasons_by_identifier.get(peer_identifier, remote_reason)
 	if reason == GdLinkCore.DisconnectReason.NONE:
 		reason = GdLinkCore.DisconnectReason.TRANSPORT_FAILURE
+	GdLinkCore.log_message(GdLinkCore.LogLevel.DEBUG,
+		"ENet peer %d disconnected, reason %d"%[peer_identifier, reason])
 	_forget(peer_identifier, packet_peer)
 	if _is_hosting:
 		peer_disconnected.emit(peer_identifier, reason)

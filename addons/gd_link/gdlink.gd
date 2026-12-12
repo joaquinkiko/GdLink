@@ -12,3 +12,4 @@ func _ready() -> void:
 	add_child(session, true)
 	rpc_peer = GdLinkRpcPeer.new(session)
 	get_tree().get_multiplayer().multiplayer_peer = rpc_peer
+	GdLinkCore.log_message(GdLinkCore.LogLevel.INFO, "GdLink ready")

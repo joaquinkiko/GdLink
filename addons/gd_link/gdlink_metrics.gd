@@ -34,10 +34,14 @@ var _windows: Dictionary = {}
 static func load_settings() -> void:
 	ring_slots = ProjectSettings.get_setting(SETTING_RING_SLOTS, 10)
 	sample_interval_seconds = ProjectSettings.get_setting(SETTING_SAMPLE_INTERVAL_SECONDS, 1.0)
+	GdLinkCore.log_message(GdLinkCore.LogLevel.DEBUG,
+		"Metrics settings: %s slots, %s s interval"%[ring_slots, sample_interval_seconds])
 
 func set_mode(mode: Mode) -> void:
 	_flags = __flags_for_mode(mode)
 	clear()
+	GdLinkCore.log_message(GdLinkCore.LogLevel.DEBUG,
+		"Metrics mode set to %s"%Mode.keys()[mode])
 
 func is_enabled() -> bool:
 	return _flags != 0
@@ -48,6 +52,7 @@ func clear() -> void:
 
 func forget_peer(peer_identifier: int) -> void:
 	_windows.erase(peer_identifier)
+	GdLinkCore.log_message(GdLinkCore.LogLevel.TRACE, "Metrics dropped for peer %d"%peer_identifier)
 
 ## Samples one peer. Returns this tick's values: packets_in/out and bytes_in/out as
 ## per-second rates, plus rtt_msec and loss when enabled. Empty on the baseline tick.
@@ -57,6 +62,8 @@ func sample_peer(transport: Transport, peer_identifier: int) -> Dictionary:
 	if window == null:
 		window = _create_window()
 		_windows[peer_identifier] = window
+		GdLinkCore.log_message(GdLinkCore.LogLevel.TRACE,
+			"Metrics window created for peer %d"%peer_identifier)
 	var totals := _read_totals(transport, peer_identifier)
 	var previous := window.baseline
 	window.baseline = totals

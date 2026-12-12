@@ -41,16 +41,20 @@ func _enter_tree() -> void:
 	})
 	if _is_settings_added:
 		ProjectSettings.save()
+		GdLinkCore.log_message(GdLinkCore.LogLevel.INFO, "GdLink settings saved")
 	add_autoload_singleton("GdLink", "./gdlink.gd")
+	GdLinkCore.log_message(GdLinkCore.LogLevel.INFO, "GdLink autoload added")
 
 func _exit_tree() -> void:
 	remove_autoload_singleton("./gdlink.gd")
+	GdLinkCore.log_message(GdLinkCore.LogLevel.DEBUG, "GdLink autoload removed")
 
 ## Adds setting with default if missing, and always registers its editor metadata.
 func _register_setting(setting_name: String, default_value: Variant, property_info: Dictionary) -> void:
 	if not ProjectSettings.has_setting(setting_name):
 		ProjectSettings.set_setting(setting_name, default_value)
 		_is_settings_added = true
+		GdLinkCore.log_message(GdLinkCore.LogLevel.DEBUG, "Added missing setting %s"%setting_name)
 	ProjectSettings.set_initial_value(setting_name, default_value)
 	property_info["name"] = setting_name
 	ProjectSettings.add_property_info(property_info)

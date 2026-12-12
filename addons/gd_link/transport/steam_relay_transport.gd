@@ -55,6 +55,7 @@ func host(bind_address: String) -> Error:
 	if not bind_address.is_valid_int(): return ERR_INVALID_PARAMETER
 	_virtual_port = bind_address.to_int()
 	_is_hosting = true
+	GdLinkCore.log_message(GdLinkCore.LogLevel.INFO, "Steam hosting on port %d"%_virtual_port)
 	return OK
 
 func join(join_address: String) -> Error:
@@ -103,7 +104,11 @@ func _on_session_request(remote_steam_id: int) -> void:
 		accept = _identifiers_by_steam_id.size() < MAX_PEERS
 	elif _host_steam_id != 0:
 		accept = remote_steam_id == _host_steam_id
-	if accept: _steam.acceptSessionWithUser(remote_steam_id)
+	if accept:
+		_steam.acceptSessionWithUser(remote_steam_id)
+	else:
+		GdLinkCore.log_message(GdLinkCore.LogLevel.WARN,
+			"Steam session request from %d refused"%remote_steam_id)
 
 func _handle_frame(remote_steam_id: int, frame: PackedByteArray) -> void:
 	if frame.size() < FRAME_HEADER_BYTES: return
@@ -135,6 +140,8 @@ func _accept_client(remote_steam_id: int) -> void:
 	var peer_identifier := _next_identifier
 	_next_identifier += 1
 	_register(peer_identifier, remote_steam_id)
+	GdLinkCore.log_message(GdLinkCore.LogLevel.INFO,
+		"Steam client accepted as peer %d"%peer_identifier)
 	_send_frame(peer_identifier, FrameType.PROBE_ACK, 0, PackedByteArray(), true)
 	peer_connected.emit(peer_identifier)
 
@@ -148,6 +155,8 @@ func _drop_peer(peer_identifier: int, reason: int) -> void:
 	if steam_id == 0: return
 	_steam_ids_by_identifier.erase(peer_identifier)
 	_identifiers_by_steam_id.erase(steam_id)
+	GdLinkCore.log_message(GdLinkCore.LogLevel.DEBUG,
+		"Steam peer %d dropped, reason %d"%[peer_identifier, reason])
 	_lingering_sessions[steam_id] = Time.get_ticks_msec() + SESSION_LINGER_MSEC
 	if _is_hosting:
 		peer_disconnected.emit(peer_identifier, reason)
@@ -165,6 +174,7 @@ func _drop_peer(peer_identifier: int, reason: int) -> void:
 func _check_sessions() -> void:
 	var now := Time.get_ticks_msec()
 	if _is_joining and now - _join_started_msec > JOIN_TIMEOUT_MSEC:
+		GdLinkCore.log_message(GdLinkCore.LogLevel.WARN, "Steam join timed out")
 		_drop_peer(HOST_IDENTIFIER, GdLinkCore.DisconnectReason.TRANSPORT_FAILURE)
 		return
 	if now - _last_heartbeat_msec < HEARTBEAT_INTERVAL_MSEC: return
@@ -172,6 +182,8 @@ func _check_sessions() -> void:
 	for peer_identifier: int in _steam_ids_by_identifier.keys():
 		var steam_id: int = _steam_ids_by_identifier[peer_identifier]
 		if _steam.getSessionInformation(steam_id).get("session_error", 0) != 0:
+			GdLinkCore.log_message(GdLinkCore.LogLevel.WARN,
+				"Steam session error with peer %d"%peer_identifier)
 			_drop_peer(peer_identifier, GdLinkCore.DisconnectReason.TRANSPORT_FAILURE)
 
 func _close_lingering_sessions() -> void:

@@ -19,6 +19,8 @@ func verify_hello(identity: String, payload: PackedByteArray) -> GdLinkCore.Disc
 	if version_result != GdLinkCore.DisconnectReason.NONE:
 		return version_result
 	if payload.slice(HELLO_BYTES, PASSWORD_HELLO_BYTES) != _password_hash:
+		GdLinkCore.log_message(GdLinkCore.LogLevel.WARN,
+			"Hello from %s rejected, wrong password"%identity)
 		return GdLinkCore.DisconnectReason.AUTH_REJECT_PASSWORD
 	return GdLinkCore.DisconnectReason.NONE
 
