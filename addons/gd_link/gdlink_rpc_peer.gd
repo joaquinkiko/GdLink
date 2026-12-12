@@ -22,7 +22,6 @@ var _transfer_mode := MultiplayerPeer.TRANSFER_MODE_RELIABLE
 var _transfer_channel := 0
 var _unique_identifier := 0
 var _status := MultiplayerPeer.CONNECTION_CONNECTING # Start as CONNECTING so engine doesn't reject
-var _refuse_connections := false
 
 func _init(session_instance: Session) -> void:
 	session = session_instance
@@ -160,11 +159,11 @@ func _set_transfer_channel(channel: int) -> void:
 	_transfer_channel = channel
 
 func _set_refuse_new_connections(refuse: bool) -> void:
-	GdLinkCore.log_message(GdLinkCore.LogLevel.DEBUG, "Refusing new connections: %s"%refuse)
-	_refuse_connections = refuse
+	if _session != null:
+		_session.set_refuse_new_connections(refuse)
 
 func _is_refusing_new_connections() -> bool:
-	return _refuse_connections
+	return _session != null && _session.is_refusing_new_connections()
 
 func _disconnect_peer(peer_identifier: int, _force: bool) -> void:
 	GdLinkCore.log_message(GdLinkCore.LogLevel.DEBUG, "Disconnecting peer %d"%peer_identifier)

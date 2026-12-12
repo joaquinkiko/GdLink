@@ -107,6 +107,8 @@ var _is_stopping_host := false
 var _deferred_sends: Array[Dictionary]
 ## Inbound data queued while the scene gate is open.
 var _deferred_inbound: Array[Dictionary]
+## Stops new connections from being made
+var _is_refusing_connections := false
 
 static func load_settings() -> void:
 	ban_save_path = ProjectSettings.get_setting(SETTING_BAN_SAVE_PATH, "user://server_bans.json")
@@ -501,6 +503,10 @@ func _is_route_open(peer_identifier: int) -> bool:
 
 func _on_peer_connected(peer_identifier: int) -> void:
 	if not _is_hosting: return
+	if _is_refusing_connections:
+		GdLinkCore.log_message(GdLinkCore.LogLevel.WARN, "Peer %d refused, new connections disabled"%peer_identifier)
+		_transport.disconnect_peer(peer_identifier, GdLinkCore.DisconnectReason.AUTH_REJECT_PRIVATE_SESSION)
+		return
 	var peer := Peer.new(peer_identifier, _transport.get_identity(peer_identifier))
 	peer.state = Peer.State.AWAITING_HELLO
 	_peers[peer_identifier] = peer
@@ -961,6 +967,7 @@ func _finish_hosting() -> void:
 	_is_hosting = false
 	_is_stopping_host = false
 	_host_peer = null
+	_is_refusing_connections = false
 	_server_meta.clear()
 	_pending_meta.clear()
 	_scene_gate.close()
@@ -970,3 +977,11 @@ func _finish_hosting() -> void:
 	GdLinkCore.log_message(GdLinkCore.LogLevel.INFO, "Hosting stopped")
 	hosting_stopped.emit()
 	_failed_attempts.clear()
+
+## Host: rejects new transport connections while true. Existing peers are unaffected.
+func set_refuse_new_connections(refuse: bool) -> void:
+	GdLinkCore.log_message(GdLinkCore.LogLevel.DEBUG, "Refusing new connections: %s"%refuse)
+	_is_refusing_connections = refuse
+
+func is_refusing_new_connections() -> bool:
+	return _is_refusing_connections
