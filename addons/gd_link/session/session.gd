@@ -60,8 +60,6 @@ signal hosting_stopped
 signal data_dropped(peer_identifier: int, channel: int)
 ## Client: remote peer joined the roster.
 signal peer_joined(peer: Peer)
-## Client: remote peer left the roster.
-signal peer_left(peer: Peer, reason: GdLinkCore.DisconnectReason)
 
 ## Active transport. Readonly.
 var transport: Transport:
@@ -662,7 +660,7 @@ func _on_peer_disconnected(peer_identifier: int, reason: GdLinkCore.DisconnectRe
 			_clear_peer_meta(peer)
 			if peer.is_authenticated():
 				_broadcast_roster(GdLinkCore.ControlMessage.PEER_REMOVED, peer_identifier, reason)
-			peer_removed.emit(peer, reason)
+				peer_removed.emit(peer, reason)
 		if _scene_gate.remove_peer(peer_identifier):
 			_check_scene_barrier()
 		if _is_stopping_host and _peers.is_empty():
@@ -672,6 +670,7 @@ func _on_peer_disconnected(peer_identifier: int, reason: GdLinkCore.DisconnectRe
 		_scene_gate.close()
 		_clear_deferred()
 		_metrics.forget_peer(GdLinkCore.HOST_PEER_IDENTIFIER)
+		_emit_client_state_removed(reason)
 		_clear_client_meta()
 		_clear_client_roster()
 		GdLinkCore.log_message(GdLinkCore.LogLevel.INFO, "Session closed, reason %d"%reason)
@@ -788,6 +787,18 @@ func _handle_host_meta(payload: PackedByteArray) -> void:
 		GdLinkCore.ControlMessage.META_SNAPSHOT_END:
 			meta_synchronized.emit()
 
+## Client: emits removal signals for all remote state before it is cleared.
+func _emit_client_state_removed(reason: GdLinkCore.DisconnectReason) -> void:
+	for key: StringName in _server_meta.keys():
+		server_meta_removed.emit(key)
+	for key: StringName in _host_peer.meta.keys() if _host_peer != null else []:
+		peer_meta_removed.emit(GdLinkCore.HOST_PEER_IDENTIFIER, key)
+	for peer_identifier: int in _peers.keys():
+		var left: Peer = _peers[peer_identifier]
+		for key: StringName in left.meta.keys():
+			peer_meta_removed.emit(peer_identifier, key)
+		peer_removed.emit(left, reason)
+
 ## Client: clears all mirrored meta.
 func _clear_client_meta() -> void:
 	_server_meta.clear()
@@ -876,7 +887,7 @@ func _handle_roster(payload: PackedByteArray) -> void:
 	for key: StringName in left.meta.keys():
 		peer_meta_removed.emit(peer_identifier, key)
 	_peers.erase(peer_identifier)
-	peer_left.emit(left, payload[5])
+	peer_removed.emit(left, payload[5])
 
 func _handle_scene_set(payload: PackedByteArray) -> void:
 	var message := SceneCodec.decode(payload)

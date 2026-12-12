@@ -89,14 +89,6 @@ func test_kick_forwards_reason_on_host() -> void:
 	session.kick(1, GdLinkCore.DisconnectReason.KICKED)
 	assert_eq(transport.disconnected_calls[0][1], GdLinkCore.DisconnectReason.KICKED)
 
-func test_disconnect_removes_peer_and_emits() -> void:
-	session.host(FAKE_PORT)
-	_connect_peer(1, FAKE_IP)
-	watch_signals(session)
-	transport.peer_disconnected.emit(1, GdLinkCore.DisconnectReason.KICKED)
-	assert_null(session.get_peer(1))
-	assert_signal_emitted(session, "peer_removed")
-
 func test_client_sends_hello_on_join_succeeded() -> void:
 	session.join(FAKE_ADDRESS)
 	transport.join_succeeded.emit(1)
@@ -748,3 +740,20 @@ func test_session_closed_discards_deferred_sends() -> void:
 	session.send_data(1, 0, PackedByteArray([1]), true)
 	transport.peer_disconnected.emit(1, GdLinkCore.DisconnectReason.KICKED)
 	assert_true(session._deferred_sends.is_empty())
+
+func test_disconnect_removes_peer_and_emits() -> void:
+	session.host(FAKE_PORT)
+	_connect_peer(1, FAKE_IP)
+	_authenticate_peer(1)
+	watch_signals(session)
+	transport.peer_disconnected.emit(1, GdLinkCore.DisconnectReason.KICKED)
+	assert_null(session.get_peer(1))
+	assert_signal_emitted(session, "peer_removed")
+
+func test_disconnect_before_hello_removes_peer_silently() -> void:
+	session.host(FAKE_PORT)
+	_connect_peer(1, FAKE_IP)
+	watch_signals(session)
+	transport.peer_disconnected.emit(1, GdLinkCore.DisconnectReason.TRANSPORT_FAILURE)
+	assert_null(session.get_peer(1))
+	assert_signal_not_emitted(session, "peer_removed")
