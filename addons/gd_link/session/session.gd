@@ -447,10 +447,14 @@ func _on_data_received(peer_identifier: int, channel: int, payload: PackedByteAr
 		GdLinkCore.log_message(GdLinkCore.LogLevel.WARN,
 			"Inbound data from %d dropped, channel %d invalid"%[peer_identifier, channel])
 		return
-	if _scene_gate.is_open:
-		_defer(_deferred_inbound, {"peer": peer_identifier, "channel": channel, "payload": payload})
+	if payload.size() > GdLinkCore.MAX_PAYLOAD_BYTES:
+		GdLinkCore.log_message(GdLinkCore.LogLevel.WARN,
+			"Inbound data from %d dropped, %d bytes over max %d"%[peer_identifier, payload.size(), GdLinkCore.MAX_PAYLOAD_BYTES])
 		return
 	if not _is_peer_reachable(peer_identifier):
+		return
+	if _scene_gate.is_open:
+		_defer(_deferred_inbound, {"peer": peer_identifier, "channel": channel, "payload": payload})
 		return
 	data_received.emit(peer_identifier, channel, payload)
 
