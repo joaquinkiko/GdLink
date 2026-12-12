@@ -722,9 +722,11 @@ func _clear_peer_meta(peer: Peer) -> void:
 		"Clearing meta of peer %d"%peer.peer_identifier)
 	_pending_meta.erase(peer.peer_identifier)
 
-## Host: sends every authenticated peer, including the new one, to one recipient.
+## Host: sends every other authenticated peer to one new recipient.
 func _send_roster_snapshot(peer_identifier: int) -> void:
 	for peer: Peer in get_authenticated_peers():
+		if peer.peer_identifier == peer_identifier:
+			continue
 		_transport.send_control(peer_identifier,
 			_encode_roster(GdLinkCore.ControlMessage.PEER_ADDED, peer.peer_identifier, 0))
 

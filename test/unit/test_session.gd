@@ -303,13 +303,12 @@ func test_snapshot_on_auth_contains_roster_server_and_peer_meta() -> void:
 	_connect_peer(5, FAKE_IP)
 	transport.control_received.emit(5, session._build_hello_message())
 	var sent := _sent_to(5)
-	assert_eq(sent.size(), 6)
+	assert_eq(sent.size(), 5)
 	assert_eq(sent[0], session._build_accept(5))
 	assert_eq(sent[1], _roster_payload(GdLinkCore.ControlMessage.PEER_ADDED, 4))
-	assert_eq(sent[2], _roster_payload(GdLinkCore.ControlMessage.PEER_ADDED, 5))
-	assert_eq(sent[3], MetaCodec.encode_set(GdLinkCore.ControlMessage.META_SERVER_SET, 0, &"round", 3))
-	assert_eq(sent[4], MetaCodec.encode_set(GdLinkCore.ControlMessage.META_PEER_SET, 4, &"team", "red"))
-	assert_eq(sent[5], MetaCodec.encode_snapshot_end())
+	assert_eq(sent[2], MetaCodec.encode_set(GdLinkCore.ControlMessage.META_SERVER_SET, 0, &"round", 3))
+	assert_eq(sent[3], MetaCodec.encode_set(GdLinkCore.ControlMessage.META_PEER_SET, 4, &"team", "red"))
+	assert_eq(sent[4], MetaCodec.encode_snapshot_end())
 
 func _roster_payload(message_type: int, peer_identifier: int) -> PackedByteArray:
 	var payload := PackedByteArray([message_type, 0, 0, 0, 0, 0])

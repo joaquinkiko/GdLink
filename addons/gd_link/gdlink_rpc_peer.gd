@@ -36,6 +36,7 @@ func _setup_session(session_instance: Session) -> void:
 	session_instance.join_failed.connect(_join_failed)
 	session_instance.session_closed.connect(_session_closed)
 	session_instance.hosting_stopped.connect(_hosting_stopped)
+	session_instance.peer_joined.connect(_peer_joined)
 
 func _teardown_session(session_instance: Session) -> void:
 	GdLinkCore.log_message(GdLinkCore.LogLevel.DEBUG, "RPC peer unbound from session")
@@ -46,12 +47,15 @@ func _teardown_session(session_instance: Session) -> void:
 	session_instance.join_failed.disconnect(_join_failed)
 	session_instance.session_closed.disconnect(_session_closed)
 	session_instance.hosting_stopped.disconnect(_hosting_stopped)
+	session_instance.peer_joined.disconnect(_peer_joined)
 
 func _on_join_succeeded(assigned_identifier: int) -> void:
 	_unique_identifier = assigned_identifier
 	_status = MultiplayerPeer.CONNECTION_CONNECTED
 	GdLinkCore.log_message(GdLinkCore.LogLevel.INFO, "Joined as peer %d"%assigned_identifier)
 	peer_connected.emit(1)
+	for peer: Peer in _session.get_authenticated_peers():
+		peer_connected.emit(peer.peer_identifier)
 
 func _on_session_lost() -> void:
 	_status = MultiplayerPeer.CONNECTION_DISCONNECTED
@@ -70,7 +74,10 @@ func _resolve_recipients() -> Array[int]:
 	if _session == null: return []
 	var recipients: Array[int] = []
 	if not _session.is_hosting:
-		recipients.append(1)
+		var reaches_host := _target_peer_identifier <= GdLinkCore.HOST_PEER_IDENTIFIER \
+			and _target_peer_identifier != -GdLinkCore.HOST_PEER_IDENTIFIER
+		if reaches_host:
+			recipients.append(GdLinkCore.HOST_PEER_IDENTIFIER)
 		return recipients
 	if _target_peer_identifier > 0:
 		recipients.append(_target_peer_identifier)
@@ -172,9 +179,15 @@ func _peer_authenticated(peer: Peer) -> void:
 	GdLinkCore.log_message(GdLinkCore.LogLevel.DEBUG, "RPC peer %d connected"%peer.peer_identifier)
 	peer_connected.emit(peer.peer_identifier)
 
+## Client: forwards a roster join to Godot's peer list once connected.
+func _peer_joined(peer: Peer) -> void:
+	if _status == MultiplayerPeer.CONNECTION_CONNECTED:
+		peer_connected.emit(peer.peer_identifier)
+
 func _peer_removed(peer: Peer, _reason: GdLinkCore.DisconnectReason) -> void:
-	GdLinkCore.log_message(GdLinkCore.LogLevel.DEBUG, "RPC peer %d removed"%peer.peer_identifier)
-	peer_disconnected.emit(peer.peer_identifier)
+	if _session.is_hosting or _status == MultiplayerPeer.CONNECTION_CONNECTED:
+		GdLinkCore.log_message(GdLinkCore.LogLevel.DEBUG, "RPC peer %d removed"%peer.peer_identifier)
+		peer_disconnected.emit(peer.peer_identifier)
 
 func _join_failed(_reason: GdLinkCore.DisconnectReason) -> void:
 		_on_session_lost()
