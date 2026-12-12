@@ -8,14 +8,18 @@ const RESERVED_CHANNEL_LIMIT := 3
 ## Max bytes per packet payload
 const MAX_PAYLOAD_BYTES := 4096
 
+## Settings keys loaded by load_settings()
+const SETTING_AUTHENTICATION_TIMEOUT_SECONDS := "gdlink/authentication/timeout_seconds"
+const SETTING_SCENE_LOAD_TIMEOUT_SECONDS := "gdlink/scene/load_timeout_seconds"
+const SETTING_AUTHENTICATION_ATTEMPTS_PER_MINUTE := "gdlink/authentication/attempts_per_minute"
+
 ## Time before dropping unauthenticated peer
-const AUTHENTICATION_TIMEOUT_SECONDS := 10.0
-
+static var authentication_timeout_seconds: float
 ## Time for every peer to confirm a scene load
-const SCENE_LOAD_TIMEOUT_SECONDS := 30.0
+static var scene_load_timeout_seconds: float
+## Rate-limit on failed authentication attempts per player identity
+static var authentication_attempts_per_minute: int
 
-## Rate-limit on failed authenication attempts per player identity
-const AUTHENTICATION_ATTEMPTS_PER_MINUTE := 5
 ## Sliding window for authentication attempt limiting
 const AUTHENTICATION_WINDOW_MSEC := 60000
 
@@ -69,16 +73,11 @@ const CLI_LOG_PREFIX := "--gdlink-log="
 
 static var current_level: int = LogLevel.INFO
 
-static func register_settings() -> void:
-	if not ProjectSettings.has_setting(SETTING_LOG_LEVEL):
-		ProjectSettings.set_setting(SETTING_LOG_LEVEL, LogLevel.INFO)
-	ProjectSettings.set_initial_value(SETTING_LOG_LEVEL, LogLevel.INFO)
-	ProjectSettings.add_property_info({
-		"name": SETTING_LOG_LEVEL,
-		"type": TYPE_INT,
-		"hint": PROPERTY_HINT_ENUM,
-		"hint_string": "Error,Warn,Info,Debug,Trace",
-	})
+static func load_settings() -> void:
+	authentication_timeout_seconds = ProjectSettings.get_setting(SETTING_AUTHENTICATION_TIMEOUT_SECONDS, 10.0)
+	scene_load_timeout_seconds = ProjectSettings.get_setting(SETTING_SCENE_LOAD_TIMEOUT_SECONDS, 30.0)
+	authentication_attempts_per_minute = ProjectSettings.get_setting(SETTING_AUTHENTICATION_ATTEMPTS_PER_MINUTE, 5)
+	configure_logging()
 
 static func configure_logging() -> void:
 	current_level = int(ProjectSettings.get_setting(SETTING_LOG_LEVEL, LogLevel.INFO))

@@ -18,8 +18,9 @@ const META_KEY_CLIENT_SERVER := &"CLIENT_SERVER"
 ## Server meta key that blocks all new joins when true.
 const META_KEY_PRIVATE_SESSION := &"PRIVATE_SESSION"
 
-## Host only. File for persisted bans.
-const BAN_SAVE_PATH := "user://server_bans.json"
+const SETTING_BAN_SAVE_PATH := "gdlink/bans/save_path"
+## Host only. File for persisted bans. Loaded by load_settings()
+static var ban_save_path: String
 
 ## Client: emitted after the host accepts the hello.
 signal join_succeeded(assigned_identifier: int)
@@ -102,6 +103,9 @@ var _is_stopping_host := false
 var _deferred_sends: Array[Dictionary]
 ## Inbound data queued while the scene gate is open.
 var _deferred_inbound: Array[Dictionary]
+
+static func load_settings() -> void:
+	ban_save_path = ProjectSettings.get_setting(SETTING_BAN_SAVE_PATH, "user://server_bans.json")
 
 func _process(delta: float) -> void:
 	if _transport != null: _transport.poll()
@@ -192,7 +196,7 @@ func kick(peer_identifier: int, reason: GdLinkCore.DisconnectReason) -> void:
 
 
 ## Host: opens a scene barrier. Returns ERR_BUSY while one is open.
-func swap_scene(scene: String, args: Dictionary, timeout_seconds := GdLinkCore.SCENE_LOAD_TIMEOUT_SECONDS) -> Error:
+func swap_scene(scene: String, args: Dictionary, timeout_seconds := GdLinkCore.scene_load_timeout_seconds) -> Error:
 	if !_is_hosting:
 		return ERR_UNAUTHORIZED
 	if _scene_gate.is_open:
@@ -312,9 +316,9 @@ func _is_banned(identity: String) -> bool:
 ## Host: replaces the in-memory ban list with the saved file, if one exists.
 func _load_bans() -> void:
 	_banned_identities.clear()
-	if BAN_SAVE_PATH.is_empty() || not FileAccess.file_exists(BAN_SAVE_PATH):
+	if ban_save_path.is_empty() || not FileAccess.file_exists(ban_save_path):
 		return
-	var file := FileAccess.open(BAN_SAVE_PATH, FileAccess.READ)
+	var file := FileAccess.open(ban_save_path, FileAccess.READ)
 	if file == null:
 		GdLinkCore.log_message(GdLinkCore.LogLevel.WARN,
 		"Could not read bans: %s"%error_string(FileAccess.get_open_error())
@@ -323,7 +327,7 @@ func _load_bans() -> void:
 	var data: Variant = JSON.parse_string(file.get_as_text())
 	if typeof(data) != TYPE_ARRAY:
 		GdLinkCore.log_message(GdLinkCore.LogLevel.WARN,
-		"Ignoring malformed ban file: %s"%BAN_SAVE_PATH
+		"Ignoring malformed ban file: %s"%ban_save_path
 		)
 		return
 	var now := Time.get_unix_time_from_system()
@@ -334,11 +338,11 @@ func _load_bans() -> void:
 		if expiry == BAN_PERMANENT or now < expiry:
 			_banned_identities[identity] = float(expiry)
 
-## Host: writes the ban list to BAN_SAVE_PATH.
+## Host: writes the ban list to ban_save_path.
 func _save_bans() -> void:
-	if BAN_SAVE_PATH.is_empty():
+	if ban_save_path.is_empty():
 		return
-	var temp_path := BAN_SAVE_PATH + ".tmp"
+	var temp_path := ban_save_path + ".tmp"
 	var file := FileAccess.open(temp_path, FileAccess.WRITE)
 	if file == null:
 		GdLinkCore.log_message(GdLinkCore.LogLevel.WARN,
@@ -347,20 +351,20 @@ func _save_bans() -> void:
 		return
 	file.store_string(JSON.stringify(_banned_identities))
 	file.close()
-	var directory := DirAccess.open(BAN_SAVE_PATH.get_base_dir())
+	var directory := DirAccess.open(ban_save_path.get_base_dir())
 	if directory == null:
 		GdLinkCore.log_message(GdLinkCore.LogLevel.WARN,
 		"Could not open ban directory: %s"%error_string(DirAccess.get_open_error())
 		)
 		return
-	if FileAccess.file_exists(BAN_SAVE_PATH):
-		var remove_error := directory.remove(BAN_SAVE_PATH.get_file())
+	if FileAccess.file_exists(ban_save_path):
+		var remove_error := directory.remove(ban_save_path.get_file())
 		if remove_error != OK:
 			GdLinkCore.log_message(GdLinkCore.LogLevel.WARN,
 			"Could not remove old ban file: %s"%error_string(remove_error)
 			)
 			return
-	var error := directory.rename(temp_path, BAN_SAVE_PATH)
+	var error := directory.rename(temp_path, ban_save_path)
 	if error != OK:
 		GdLinkCore.log_message(GdLinkCore.LogLevel.WARN,
 		"Could not replace ban file: %s"%error_string(error)
@@ -436,7 +440,7 @@ func _on_peer_connected(peer_identifier: int) -> void:
 	var peer := Peer.new(peer_identifier, _transport.get_identity(peer_identifier))
 	peer.state = Peer.State.AWAITING_HELLO
 	_peers[peer_identifier] = peer
-	get_tree().create_timer(GdLinkCore.AUTHENTICATION_TIMEOUT_SECONDS).timeout.connect(
+	get_tree().create_timer(GdLinkCore.authentication_timeout_seconds).timeout.connect(
 		_on_authentication_timeout.bind(peer_identifier))
 
 func _on_join_succeeded(server_peer_identifier: int) -> void:
@@ -549,13 +553,13 @@ func _get_recent_connect_attempts(identity: String) -> Array:
 
 ## Host: true if identity has reached the failed attempt limit within the window.
 func _is_rate_limited(identity: String) -> bool:
-	return _get_recent_connect_attempts(identity).size() >= GdLinkCore.AUTHENTICATION_ATTEMPTS_PER_MINUTE
+	return _get_recent_connect_attempts(identity).size() >= GdLinkCore.authentication_attempts_per_minute
 
 ## Host: records a failed auth attempt, pruning expired and over-limit entries.
 func _record_failed_connect_attempt(identity: String) -> void:
 	var attempts := _get_recent_connect_attempts(identity)
 	attempts.append(Time.get_ticks_msec())
-	while attempts.size() > GdLinkCore.AUTHENTICATION_ATTEMPTS_PER_MINUTE:
+	while attempts.size() > GdLinkCore.authentication_attempts_per_minute:
 		attempts.pop_front()
 	_failed_attempts[identity] = attempts
 
@@ -679,9 +683,9 @@ func _tick_metrics(delta: float) -> void:
 	if not _metrics.is_enabled():
 		return
 	_metrics_accumulator += delta
-	if _metrics_accumulator < GdLinkMetrics.SAMPLE_INTERVAL_SECONDS:
+	if _metrics_accumulator < GdLinkMetrics.sample_interval_seconds:
 		return
-	_metrics_accumulator -= GdLinkMetrics.SAMPLE_INTERVAL_SECONDS
+	_metrics_accumulator -= GdLinkMetrics.sample_interval_seconds
 	for peer_identifier: int in _get_metric_peer_identifiers():
 		var sample := _metrics.sample_peer(_transport, peer_identifier)
 		if not sample.is_empty():

@@ -13,8 +13,13 @@ enum Mode {
 const FLAG_RTT := 1
 const FLAG_LOSS := 2
 const FLAG_DATA_IO := 4
-const RING_SLOTS := 10
-const SAMPLE_INTERVAL_SECONDS := 1.0
+const SETTING_RING_SLOTS := "gdlink/metrics/sampling_size"
+const SETTING_SAMPLE_INTERVAL_SECONDS := "gdlink/metrics/sample_interval_seconds"
+
+## Samples kept per peer. Loaded by load_settings()
+static var ring_slots: int
+## Seconds between samples. Loaded by load_settings()
+static var sample_interval_seconds: float
 const TRAFFIC_KEYS: PackedStringArray = ["packets_in", "packets_out", "bytes_in", "bytes_out"]
 
 ## Per-peer ring and baseline totals used for deltas.
@@ -25,6 +30,10 @@ class PeerWindow extends RefCounted:
 
 var _flags := 0
 var _windows: Dictionary = {}
+
+static func load_settings() -> void:
+	ring_slots = ProjectSettings.get_setting(SETTING_RING_SLOTS, 10)
+	sample_interval_seconds = ProjectSettings.get_setting(SETTING_SAMPLE_INTERVAL_SECONDS, 1.0)
 
 func set_mode(mode: Mode) -> void:
 	_flags = __flags_for_mode(mode)
@@ -64,7 +73,7 @@ func sample_peer(transport: Transport, peer_identifier: int) -> Dictionary:
 func get_snapshot(peer_identifier: int) -> Dictionary:
 	var window: PeerWindow = _windows.get(peer_identifier)
 	if window == null: return {}
-	var latest_index := (window.write_index + RING_SLOTS - 1) % RING_SLOTS
+	var latest_index := (window.write_index + ring_slots - 1) % ring_slots
 	var sums := {}
 	var counts := {}
 	var minimums := {}
@@ -96,13 +105,13 @@ static func __flags_for_mode(mode: Mode) -> int:
 
 func _create_window() -> PeerWindow:
 	var window := PeerWindow.new()
-	for index in RING_SLOTS:
+	for index in ring_slots:
 		window.samples.append({})
 	return window
 
 func _push(window: PeerWindow, sample: Dictionary) -> void:
 	window.samples[window.write_index] = sample
-	window.write_index = (window.write_index + 1) % RING_SLOTS
+	window.write_index = (window.write_index + 1) % ring_slots
 
 func _read_totals(transport: Transport, peer_identifier: int) -> Dictionary:
 	var counters: Transport.TrafficCounters = transport.get_traffic_counters(peer_identifier)
@@ -117,7 +126,7 @@ func _read_totals(transport: Transport, peer_identifier: int) -> Dictionary:
 func _traffic_rates(previous: Dictionary, current: Dictionary) -> Dictionary:
 	var rates := {}
 	for key: String in TRAFFIC_KEYS:
-		rates[key] = (current[key] - previous[key]) / SAMPLE_INTERVAL_SECONDS
+		rates[key] = (current[key] - previous[key]) / sample_interval_seconds
 	return rates
 
 func _link_quality(transport: Transport, peer_identifier: int) -> Dictionary:

@@ -5,7 +5,9 @@ var session: Session
 var rpc_peer: GdLinkRpcPeer
 
 func _ready() -> void:
-	GdLinkCore.configure_logging()
+	GdLinkCore.load_settings()
+	GdLinkMetrics.load_settings()
+	Session.load_settings()
 	session = Session.new()
 	add_child(session, true)
 	rpc_peer = GdLinkRpcPeer.new(session)
