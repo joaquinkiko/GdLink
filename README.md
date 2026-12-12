@@ -83,6 +83,8 @@ To leave:
 GdLink.session.leave()
 ```
 
+See more info [Here](./docs/howto.md)
+
 ## Support
 
 [![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/joaquinkiko)
