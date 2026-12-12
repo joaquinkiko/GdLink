@@ -89,7 +89,7 @@ var _pending_meta: Dictionary
 ## Host only. Owns host-side peer meta under HOST_PEER_IDENTIFIER. Not in _peers.
 var _host_peer: Peer
 ## Host only. Identity : unix expiry in seconds, or BAN_PERMANENT. Cleared when hosting stops.
-var _banned_identities: Dictionary[String, int] = {}
+var _banned_identities: Dictionary[String, float] = {}
 ## Host only. Failed auth attempt timestamps (msec) keyed by identity. Cleared when hosting stops.
 var _failed_attempts: Dictionary[String, Array] = {}
 ## Server specific meta
@@ -324,7 +324,7 @@ func unban_peer(identity: String) -> void:
 		GdLinkCore.log_message(GdLinkCore.LogLevel.INFO, "Unbanned %s"%identity)
 
 ## Host: returns readonly dictionary of currently banned _peers with ban expiration times.
-func get_banned_peers() -> Dictionary[String, int]:
+func get_banned_peers() -> Dictionary[String, float]:
 	var now := Time.get_unix_time_from_system()
 	for key: String in _banned_identities.keys():
 		var expiry: int = _banned_identities[key]
@@ -370,7 +370,7 @@ func _load_bans() -> void:
 		)
 		return
 	var data: Variant = JSON.parse_string(file.get_as_text())
-	if typeof(data) != TYPE_ARRAY:
+	if typeof(data) != TYPE_DICTIONARY:
 		GdLinkCore.log_message(GdLinkCore.LogLevel.WARN,
 		"Ignoring malformed ban file: %s"%ban_save_path
 		)
@@ -378,9 +378,9 @@ func _load_bans() -> void:
 	var now := Time.get_unix_time_from_system()
 	for identity: Variant in data:
 		var expiry: Variant = data[identity]
-		if typeof(identity) != TYPE_STRING or typeof(expiry) not in [TYPE_FLOAT, TYPE_INT]:
+		if typeof(expiry) not in [TYPE_FLOAT, TYPE_INT]:
 			continue
-		if expiry == BAN_PERMANENT or now < expiry:
+		if expiry == BAN_PERMANENT || now < expiry:
 			_banned_identities[identity] = float(expiry)
 	GdLinkCore.log_message(GdLinkCore.LogLevel.INFO,
 		"Loaded %d bans"%_banned_identities.size())
