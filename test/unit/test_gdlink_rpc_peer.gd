@@ -60,7 +60,8 @@ func _join_as_client(assigned_identifier: int) -> void:
 	accept.resize(5)
 	accept[0] = Session.ACCEPT_BYTE
 	accept.encode_u32(1, assigned_identifier)
-	transport.control_received.emit(assigned_identifier, accept)
+	transport.control_received.emit(GdLinkCore.HOST_PEER_IDENTIFIER, accept)
+	transport.control_received.emit(GdLinkCore.HOST_PEER_IDENTIFIER, MetaCodec.encode_snapshot_end())
 
 func test_client_join_sets_unique_id_and_connects() -> void:
 	watch_signals(rpc_peer)

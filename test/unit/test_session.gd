@@ -97,12 +97,10 @@ func test_client_sends_hello_on_join_succeeded() -> void:
 func test_client_marks_authenticated_on_accept() -> void:
 	session.join(FAKE_ADDRESS)
 	watch_signals(session)
-	var accept := PackedByteArray()
-	accept.resize(5)
-	accept[0] = Session.ACCEPT_BYTE
-	accept.encode_u32(1, 7)
-	transport.control_received.emit(1, accept)
+	transport.control_received.emit(1, _accept_payload(7))
 	assert_true(session.is_client_authenticated)
+	assert_signal_not_emitted(session, "join_succeeded")
+	transport.control_received.emit(1, MetaCodec.encode_snapshot_end())
 	assert_signal_emitted_with_parameters(session, "join_succeeded", [7])
 
 func test_accept_with_wrong_length_is_ignored() -> void:

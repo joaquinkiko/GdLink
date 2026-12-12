@@ -24,7 +24,7 @@ const SETTING_BAN_SAVE_PATH := "gdlink/bans/save_path"
 ## Host only. File for persisted bans. Loaded by load_settings()
 static var ban_save_path: String
 
-## Client: emitted after the host accepts the hello.
+## Client: emitted once the join snapshot (roster and meta) is applied.
 signal join_succeeded(assigned_identifier: int)
 ## Client: emitted when the join fails before authentication.
 signal join_failed(reason: GdLinkCore.DisconnectReason)
@@ -77,6 +77,8 @@ var _is_hosting := false
 var is_client_authenticated: bool:
 	get: return _is_client_authenticated || _is_hosting
 var _is_client_authenticated := false
+## Client only. True from ACCEPT until the join snapshot ends.
+var _is_join_pending := false
 
 ## Scene barrier. Host owns the epoch and pending set.
 var _scene_gate := SceneGate.new()
@@ -182,6 +184,7 @@ func join(join_address: String) -> Error:
 		return ERR_INVALID_PARAMETER
 	_metrics.clear()
 	_is_hosting = false
+	_is_join_pending = false
 	_clear_client_meta()
 	_clear_client_roster()
 	_scene_gate.close()
@@ -527,11 +530,11 @@ func _on_control_received(peer_identifier: int, payload: PackedByteArray) -> voi
 			_handle_client_control(peer_identifier, message_type, payload.slice(1))
 	elif message_type == ACCEPT_BYTE and payload.size() == ACCEPT_SIZE:
 		_is_client_authenticated = true
+		_is_join_pending = true
 		_local_identifier = payload.decode_u32(1)
 		_host_peer = Peer.new(GdLinkCore.HOST_PEER_IDENTIFIER, "")
 		_host_peer.mark_authenticated()
 		GdLinkCore.log_message(GdLinkCore.LogLevel.INFO, "Join accepted as peer %d"%_local_identifier)
-		join_succeeded.emit(_local_identifier)
 	elif _is_client_authenticated and peer_identifier == GdLinkCore.HOST_PEER_IDENTIFIER:
 		_handle_host_message(payload)
 
@@ -667,6 +670,7 @@ func _on_peer_disconnected(peer_identifier: int, reason: GdLinkCore.DisconnectRe
 			_finish_hosting()
 	elif _is_client_authenticated:
 		_is_client_authenticated = false
+		_is_join_pending = false
 		_scene_gate.close()
 		_clear_deferred()
 		_metrics.forget_peer(GdLinkCore.HOST_PEER_IDENTIFIER)
@@ -786,6 +790,15 @@ func _handle_host_meta(payload: PackedByteArray) -> void:
 				peer_meta_removed.emit(message["peer"], key)
 		GdLinkCore.ControlMessage.META_SNAPSHOT_END:
 			meta_synchronized.emit()
+			_complete_join()
+
+## Client: emits join_succeeded once, after the snapshot that follows ACCEPT.
+func _complete_join() -> void:
+	if not _is_join_pending:
+		return
+	_is_join_pending = false
+	GdLinkCore.log_message(GdLinkCore.LogLevel.INFO, "Join complete as peer %d"%_local_identifier)
+	join_succeeded.emit(_local_identifier)
 
 ## Client: emits removal signals for all remote state before it is cleared.
 func _emit_client_state_removed(reason: GdLinkCore.DisconnectReason) -> void:
