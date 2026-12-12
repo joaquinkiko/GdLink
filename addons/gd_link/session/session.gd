@@ -770,8 +770,8 @@ func _handle_host_meta(payload: PackedByteArray) -> void:
 			_server_meta[key] = message["value"]
 			server_meta_changed.emit(key, message["value"])
 		GdLinkCore.ControlMessage.META_SERVER_ERASE:
-			_server_meta.erase(key)
-			server_meta_removed.emit(key)
+			if _server_meta.erase(key):
+				server_meta_removed.emit(key)
 		GdLinkCore.ControlMessage.META_PEER_SET:
 			if owner == null:
 				GdLinkCore.log_message(GdLinkCore.LogLevel.WARN,
@@ -782,8 +782,8 @@ func _handle_host_meta(payload: PackedByteArray) -> void:
 		GdLinkCore.ControlMessage.META_PEER_ERASE:
 			if owner == null:
 				return
-			owner.meta.erase(key)
-			peer_meta_removed.emit(message["peer"], key)
+			if owner.meta.erase(key):
+				peer_meta_removed.emit(message["peer"], key)
 		GdLinkCore.ControlMessage.META_SNAPSHOT_END:
 			meta_synchronized.emit()
 
