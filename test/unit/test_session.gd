@@ -304,7 +304,7 @@ func test_erase_missing_key_queues_nothing() -> void:
 	_flush_frame()
 	assert_true(transport.sent_controls.is_empty())
 
-func test_snapshot_on_auth_contains_server_and_peer_meta() -> void:
+func test_snapshot_on_auth_contains_roster_server_and_peer_meta() -> void:
 	session.host(FAKE_PORT)
 	session.set_server_meta(&"round", 3)
 	_authenticate_peer(4)
@@ -313,10 +313,18 @@ func test_snapshot_on_auth_contains_server_and_peer_meta() -> void:
 	_connect_peer(5, FAKE_IP)
 	transport.control_received.emit(5, session._build_hello_message())
 	var sent := _sent_to(5)
+	assert_eq(sent.size(), 6)
 	assert_eq(sent[0], session._build_accept(5))
-	assert_eq(sent[1], MetaCodec.encode_set(GdLinkCore.ControlMessage.META_SERVER_SET, 0, &"round", 3))
-	assert_true(sent.has(MetaCodec.encode_set(GdLinkCore.ControlMessage.META_PEER_SET, 4, &"team", "red")))
-	assert_eq(sent.back(), MetaCodec.encode_snapshot_end())
+	assert_eq(sent[1], _roster_payload(GdLinkCore.ControlMessage.PEER_ADDED, 4))
+	assert_eq(sent[2], _roster_payload(GdLinkCore.ControlMessage.PEER_ADDED, 5))
+	assert_eq(sent[3], MetaCodec.encode_set(GdLinkCore.ControlMessage.META_SERVER_SET, 0, &"round", 3))
+	assert_eq(sent[4], MetaCodec.encode_set(GdLinkCore.ControlMessage.META_PEER_SET, 4, &"team", "red"))
+	assert_eq(sent[5], MetaCodec.encode_snapshot_end())
+
+func _roster_payload(message_type: int, peer_identifier: int) -> PackedByteArray:
+	var payload := PackedByteArray([message_type, 0, 0, 0, 0, 0])
+	payload.encode_u32(1, peer_identifier)
+	return payload
 
 func test_snapshot_includes_host_peer_meta() -> void:
 	session.host(FAKE_PORT)
@@ -335,7 +343,9 @@ func test_removed_peer_erases_its_keys_for_remaining_peers() -> void:
 	transport.sent_controls.clear()
 	transport.peer_disconnected.emit(4, GdLinkCore.DisconnectReason.VOLUNTARY)
 	_flush_frame()
-	assert_eq(_sent_to(5), [MetaCodec.encode_erase(GdLinkCore.ControlMessage.META_PEER_ERASE, 4, &"team")])
+	var removed := PackedByteArray([GdLinkCore.ControlMessage.PEER_REMOVED, 0, 0, 0, 0, GdLinkCore.DisconnectReason.VOLUNTARY])
+	removed.encode_u32(1, 4)
+	assert_eq(_sent_to(5), [removed])
 	assert_true(_sent_to(4).is_empty())
 
 func test_removed_peer_drops_its_pending_sets() -> void:
@@ -375,6 +385,9 @@ func test_client_mirror_applies_server_erase() -> void:
 func test_client_mirror_applies_peer_set_and_erase() -> void:
 	session.join(FAKE_ADDRESS)
 	transport.control_received.emit(1, _accept_payload(7))
+	var roster := PackedByteArray([GdLinkCore.ControlMessage.PEER_ADDED, 0, 0, 0, 0, 0])
+	roster.encode_u32(1, 4)
+	transport.control_received.emit(1, roster)
 	watch_signals(session)
 	transport.control_received.emit(1, MetaCodec.encode_set(GdLinkCore.ControlMessage.META_PEER_SET, 4, &"team", "red"))
 	assert_eq(session.get_peer_meta(4), {&"team": "red"})

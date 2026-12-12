@@ -39,6 +39,8 @@ enum ControlMessage {
 	SCENE_SET = 8,
 	SCENE_LOADED = 9,
 	SCENE_READY = 10,
+	PEER_ADDED = 11,
+	PEER_REMOVED = 12,
 	}
 
 ## Peer identifier that owns host-side peer meta.

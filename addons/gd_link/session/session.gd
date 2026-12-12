@@ -6,6 +6,8 @@ extends Node
 const ACCEPT_BYTE := GdLinkCore.ControlMessage.ACCEPT
 ## Total size of an accept message
 const ACCEPT_SIZE := 5
+## Roster message size: type u8, peer u32, reason u8.
+const ROSTER_BYTES := 6
 ## Max queued packets during a scene swap gate before packets are dropped.
 const MAX_DEFERRED_DATA := 1024
 ## Signifies a permanent ban
@@ -56,6 +58,10 @@ signal scene_load_stalled(epoch: int)
 signal hosting_stopped
 ## Emitted when barrier or overflow drops data. Unreliable sends drop during barriers.
 signal data_dropped(peer_identifier: int, channel: int)
+## Client: remote peer joined the roster.
+signal peer_joined(peer: Peer)
+## Client: remote peer left the roster.
+signal peer_left(peer: Peer, reason: GdLinkCore.DisconnectReason)
 
 ## Active transport. Readonly.
 var transport: Transport:
@@ -80,8 +86,6 @@ var _scene_gate := SceneGate.new()
 var _peers: Dictionary[int, Peer] = {}
 ## Host only. Queued meta messages: peer_identifier -> {key: encoded message}. Flushed each frame.
 var _pending_meta: Dictionary
-## Client only. Host-owned peer meta mirror, keyed by peer identifier.
-var _remote_peer_meta: Dictionary
 ## Host only. Owns host-side peer meta under HOST_PEER_IDENTIFIER. Not in _peers.
 var _host_peer: Peer
 ## Host only. Identity : unix expiry in seconds, or BAN_PERMANENT. Cleared when hosting stops.
@@ -122,6 +126,10 @@ func get_authenticated_peers() -> Array[Peer]:
 	for peer: Peer in _peers.values():
 		if peer.is_authenticated(): result.append(peer)
 	return result
+
+## Returns the host's [Peer] while connected or hosting.
+func get_host_peer() -> Peer:
+	return _host_peer
 
 ## Wires the transport and authenticator to this session. Call once before host() or join().
 ## Leave [param authenticator_instance] to keep current/default authenticator method.
@@ -176,8 +184,8 @@ func join(join_address: String) -> Error:
 		return ERR_INVALID_PARAMETER
 	_metrics.clear()
 	_is_hosting = false
-	_host_peer = null
 	_clear_client_meta()
+	_clear_client_roster()
 	_scene_gate.close()
 	_clear_deferred()
 	var error := _transport.join(join_address)
@@ -269,13 +277,13 @@ func erase_server_meta(key: StringName) -> void:
 		GdLinkCore.log_message(GdLinkCore.LogLevel.DEBUG, "Server meta erased: %s"%key)
 		_queue_meta(0, key, MetaCodec.encode_erase(GdLinkCore.ControlMessage.META_SERVER_ERASE, 0, key))
 
-## Returns peer meta for peer_identifier. Host reads authority, client reads its mirror.
+## Returns peer meta for peer_identifier, or an empty dictionary if unknown.
 func get_peer_meta(peer_identifier: int) -> Dictionary:
-	if not _is_hosting:
-		var mirrored: Dictionary = _remote_peer_meta.get(peer_identifier, {})
-		return mirrored.duplicate(true)
 	var owner := _get_meta_owner(peer_identifier)
-	return owner.meta.duplicate(true) if owner != null else {}
+	if owner != null:
+		return owner.meta.duplicate(true)
+	else:
+		return {}
 
 ## Host: sets a value on an authenticated peer's meta. Peer 1 is the host.
 func set_peer_meta(peer_identifier: int, key: StringName, value: Variant) -> void:
@@ -522,6 +530,8 @@ func _on_control_received(peer_identifier: int, payload: PackedByteArray) -> voi
 	elif message_type == ACCEPT_BYTE and payload.size() == ACCEPT_SIZE:
 		_is_client_authenticated = true
 		_local_identifier = payload.decode_u32(1)
+		_host_peer = Peer.new(GdLinkCore.HOST_PEER_IDENTIFIER, "")
+		_host_peer.mark_authenticated()
 		GdLinkCore.log_message(GdLinkCore.LogLevel.INFO, "Join accepted as peer %d"%_local_identifier)
 		join_succeeded.emit(_local_identifier)
 	elif _is_client_authenticated and peer_identifier == GdLinkCore.HOST_PEER_IDENTIFIER:
@@ -608,6 +618,8 @@ func _handle_hello(peer: Peer, body: PackedByteArray) -> void:
 		return
 	peer.mark_authenticated()
 	_transport.send_control(peer.peer_identifier, _build_accept(peer.peer_identifier))
+	_send_roster_snapshot(peer.peer_identifier)
+	_broadcast_roster(GdLinkCore.ControlMessage.PEER_ADDED, peer.peer_identifier, 0)
 	_send_meta_snapshot(peer.peer_identifier)
 	GdLinkCore.log_message(GdLinkCore.LogLevel.INFO, "Peer %d authenticated"%peer.peer_identifier)
 	peer_authenticated.emit(peer)
@@ -648,6 +660,8 @@ func _on_peer_disconnected(peer_identifier: int, reason: GdLinkCore.DisconnectRe
 		_metrics.forget_peer(peer_identifier)
 		if peer != null:
 			_clear_peer_meta(peer)
+			if peer.is_authenticated():
+				_broadcast_roster(GdLinkCore.ControlMessage.PEER_REMOVED, peer_identifier, reason)
 			peer_removed.emit(peer, reason)
 		if _scene_gate.remove_peer(peer_identifier):
 			_check_scene_barrier()
@@ -659,6 +673,7 @@ func _on_peer_disconnected(peer_identifier: int, reason: GdLinkCore.DisconnectRe
 		_clear_deferred()
 		_metrics.forget_peer(GdLinkCore.HOST_PEER_IDENTIFIER)
 		_clear_client_meta()
+		_clear_client_roster()
 		GdLinkCore.log_message(GdLinkCore.LogLevel.INFO, "Session closed, reason %d"%reason)
 		session_closed.emit(reason)
 	else:
@@ -698,15 +713,32 @@ func _flush_meta() -> void:
 				_transport.send_control(recipient.peer_identifier, message)
 	_pending_meta.clear()
 
-## Host: queues erasure of every key a client may hold for a removed peer, and drops its pending sets.
+## Host: drops the peer's pending meta. Clients clear it when they get PEER_REMOVED.
 func _clear_peer_meta(peer: Peer) -> void:
 	GdLinkCore.log_message(GdLinkCore.LogLevel.DEBUG,
 		"Clearing meta of peer %d"%peer.peer_identifier)
-	var keys: Array = peer.meta.keys()
-	keys.append_array(_pending_meta.get(peer.peer_identifier, {}).keys())
 	_pending_meta.erase(peer.peer_identifier)
-	for key: StringName in keys:
-		_queue_meta(peer.peer_identifier, key, MetaCodec.encode_erase(GdLinkCore.ControlMessage.META_PEER_ERASE, peer.peer_identifier, key))
+
+## Host: sends every authenticated peer, including the new one, to one recipient.
+func _send_roster_snapshot(peer_identifier: int) -> void:
+	for peer: Peer in get_authenticated_peers():
+		_transport.send_control(peer_identifier,
+			_encode_roster(GdLinkCore.ControlMessage.PEER_ADDED, peer.peer_identifier, 0))
+
+## Host: sends a roster change to every authenticated peer except the subject.
+func _broadcast_roster(message_type: int, subject_identifier: int, reason: int) -> void:
+	var message := _encode_roster(message_type, subject_identifier, reason)
+	for peer: Peer in get_authenticated_peers():
+		if peer.peer_identifier != subject_identifier:
+			_transport.send_control(peer.peer_identifier, message)
+
+func _encode_roster(message_type: int, peer_identifier: int, reason: int) -> PackedByteArray:
+	var message := PackedByteArray()
+	message.resize(ROSTER_BYTES)
+	message[0] = message_type
+	message.encode_u32(1, peer_identifier)
+	message[5] = reason
+	return message
 
 ## Host: sends full meta state to one newly authenticated peer, then the end marker.
 func _send_meta_snapshot(peer_identifier: int) -> void:
@@ -726,13 +758,14 @@ func _send_meta_snapshot(peer_identifier: int) -> void:
 			_transport.send_control(peer_identifier, MetaCodec.encode_set(GdLinkCore.ControlMessage.META_PEER_SET, owner.peer_identifier, key, owner.meta[key]))
 	_transport.send_control(peer_identifier, MetaCodec.encode_snapshot_end())
 
-## Client: applies one host meta message to the local mirror.
+## Client: applies one host meta message to the local state.
 func _handle_host_meta(payload: PackedByteArray) -> void:
 	var message := MetaCodec.decode(payload)
 	if message.is_empty():
 		GdLinkCore.log_message(GdLinkCore.LogLevel.WARN, "Malformed meta from host")
 		return
 	var key: StringName = message.get("key", &"")
+	var owner := _get_meta_owner(message.get("peer", 0))
 	match message["type"]:
 		GdLinkCore.ControlMessage.META_SERVER_SET:
 			_server_meta[key] = message["value"]
@@ -741,23 +774,28 @@ func _handle_host_meta(payload: PackedByteArray) -> void:
 			_server_meta.erase(key)
 			server_meta_removed.emit(key)
 		GdLinkCore.ControlMessage.META_PEER_SET:
-			_remote_meta_for(message["peer"])[key] = message["value"]
+			if owner == null:
+				GdLinkCore.log_message(GdLinkCore.LogLevel.WARN,
+					"Meta set for unknown peer %d"%message["peer"])
+				return
+			owner.meta[key] = message["value"]
 			peer_meta_changed.emit(message["peer"], key, message["value"])
 		GdLinkCore.ControlMessage.META_PEER_ERASE:
-			_remote_meta_for(message["peer"]).erase(key)
+			if owner == null:
+				return
+			owner.meta.erase(key)
 			peer_meta_removed.emit(message["peer"], key)
 		GdLinkCore.ControlMessage.META_SNAPSHOT_END:
 			meta_synchronized.emit()
 
-## Client: returns the mirror dictionary for peer_identifier, creating it if needed.
-func _remote_meta_for(peer_identifier: int) -> Dictionary:
-	if not _remote_peer_meta.has(peer_identifier): _remote_peer_meta[peer_identifier] = {}
-	return _remote_peer_meta[peer_identifier]
-
 ## Client: clears all mirrored meta.
 func _clear_client_meta() -> void:
 	_server_meta.clear()
-	_remote_peer_meta.clear()
+
+## Client: drops the remote roster and host peer.
+func _clear_client_roster() -> void:
+	_host_peer = null
+	_peers.clear()
 
 func _tick_metrics(delta: float) -> void:
 	if not _metrics.is_enabled():
@@ -812,8 +850,33 @@ func _handle_host_message(payload: PackedByteArray) -> void:
 		_handle_scene_set(payload)
 	elif message_type == GdLinkCore.ControlMessage.SCENE_READY:
 		_handle_scene_ready(payload)
+	elif message_type == GdLinkCore.ControlMessage.PEER_ADDED \
+		|| message_type == GdLinkCore.ControlMessage.PEER_REMOVED:
+		_handle_roster(payload)
 	else:
 		_handle_host_meta(payload)
+
+## Client: applies a roster change from the host.
+func _handle_roster(payload: PackedByteArray) -> void:
+	if payload.size() != ROSTER_BYTES:
+		GdLinkCore.log_message(GdLinkCore.LogLevel.WARN, "Malformed roster message from host")
+		return
+	var peer_identifier := payload.decode_u32(1)
+	if payload[0] == GdLinkCore.ControlMessage.PEER_ADDED:
+		if _peers.has(peer_identifier):
+			return
+		var joined := Peer.new(peer_identifier, "")
+		joined.mark_authenticated()
+		_peers[peer_identifier] = joined
+		peer_joined.emit(joined)
+		return
+	var left: Peer = _peers.get(peer_identifier)
+	if left == null:
+		return
+	for key: StringName in left.meta.keys():
+		peer_meta_removed.emit(peer_identifier, key)
+	_peers.erase(peer_identifier)
+	peer_left.emit(left, payload[5])
 
 func _handle_scene_set(payload: PackedByteArray) -> void:
 	var message := SceneCodec.decode(payload)
