@@ -39,6 +39,9 @@ func _enter_tree() -> void:
 		"hint": PROPERTY_HINT_SAVE_FILE,
 		"hint_string": "*.json",
 	})
+	_register_setting(GdLinkCore.SETTING_RELAY_ENABLED, false, {
+		"type": TYPE_BOOL,
+	})
 	if _is_settings_added:
 		ProjectSettings.save()
 		GdLinkCore.log_message(GdLinkCore.LogLevel.INFO, "GdLink settings saved")

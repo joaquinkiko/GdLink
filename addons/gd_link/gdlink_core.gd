@@ -12,6 +12,7 @@ const MAX_PAYLOAD_BYTES := 4096
 const SETTING_AUTHENTICATION_TIMEOUT_SECONDS := "gdlink/authentication/timeout_seconds"
 const SETTING_SCENE_LOAD_TIMEOUT_SECONDS := "gdlink/scene/load_timeout_seconds"
 const SETTING_AUTHENTICATION_ATTEMPTS_PER_MINUTE := "gdlink/authentication/attempts_per_minute"
+const SETTING_RELAY_ENABLED := "gdlink/relay/enabled"
 
 ## Time before dropping unauthenticated peer
 static var authentication_timeout_seconds: float
@@ -19,6 +20,8 @@ static var authentication_timeout_seconds: float
 static var scene_load_timeout_seconds: float
 ## Rate-limit on failed authentication attempts per player identity
 static var authentication_attempts_per_minute: int
+## Clients route peer-addressed packets through the host when true.
+static var relay_enabled: bool
 
 ## Sliding window for authentication attempt limiting
 const AUTHENTICATION_WINDOW_MSEC := 60000
@@ -79,6 +82,7 @@ static func load_settings() -> void:
 	authentication_timeout_seconds = ProjectSettings.get_setting(SETTING_AUTHENTICATION_TIMEOUT_SECONDS, 10.0)
 	scene_load_timeout_seconds = ProjectSettings.get_setting(SETTING_SCENE_LOAD_TIMEOUT_SECONDS, 30.0)
 	authentication_attempts_per_minute = ProjectSettings.get_setting(SETTING_AUTHENTICATION_ATTEMPTS_PER_MINUTE, 5)
+	relay_enabled = ProjectSettings.get_setting(SETTING_RELAY_ENABLED, false)
 	configure_logging()
 	log_message(LogLevel.DEBUG, "Core settings loaded")
 

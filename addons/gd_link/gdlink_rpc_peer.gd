@@ -74,9 +74,10 @@ func _resolve_recipients() -> Array[int]:
 	if _session == null: return []
 	var recipients: Array[int] = []
 	if not _session.is_hosting:
+		# Relay through the host only when enabled, otherwise only the host is reachable
 		var reaches_host := _target_peer_identifier <= GdLinkCore.HOST_PEER_IDENTIFIER \
 			and _target_peer_identifier != -GdLinkCore.HOST_PEER_IDENTIFIER
-		if reaches_host:
+		if reaches_host or GdLinkCore.relay_enabled:
 			recipients.append(GdLinkCore.HOST_PEER_IDENTIFIER)
 		return recipients
 	if _target_peer_identifier > 0:
