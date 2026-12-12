@@ -16,7 +16,6 @@ Access everything through the `GdLink.session` autoload.
 - [Network stats](#network-stats)
 - [Transports](#transports)
 - [Signals](#signals)
-- [Enums and constants](#enums-and-constants)
 - [Project settings](#project-settings)
 
 ## Setup
