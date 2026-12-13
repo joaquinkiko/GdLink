@@ -12,6 +12,8 @@ const ROSTER_BYTES := 6
 const MAX_DEFERRED_DATA := 1024
 ## Signifies a permanent ban
 const BAN_PERMANENT := -1.0
+## Relay header: type u8, peer u32, channel u8, reliable u8.
+const RELAY_HEADER_BYTES := 7
 
 ## Server meta key that caps authenticated clients. Unset or erased means no limit.
 const META_KEY_MAX_PLAYERS := &"MAX_PLAYERS"
@@ -442,9 +444,37 @@ func send_data(peer_identifier: int, channel: int, payload: PackedByteArray, rel
 		else:
 			data_dropped.emit(peer_identifier, channel)
 		return
-	_transport.send_data(peer_identifier, channel, payload, reliable)
+	if _is_hosting || peer_identifier == GdLinkCore.HOST_PEER_IDENTIFIER:
+		_transport.send_data(peer_identifier, channel, payload, reliable)
+	else:
+		_send_relay(peer_identifier, channel, reliable, payload)
+
+## Client: wraps a packet for another peer and sends it to the host for forwarding.
+func _send_relay(target_identifier: int, channel: int, reliable: bool, payload: PackedByteArray) -> void:
+	if not GdLinkCore.relay_enabled:
+		GdLinkCore.log_message(GdLinkCore.LogLevel.WARN, "Send to %d dropped, relay disabled"%target_identifier)
+		return
+	if payload.size() > GdLinkCore.MAX_PAYLOAD_BYTES - RELAY_HEADER_BYTES:
+		GdLinkCore.log_message(GdLinkCore.LogLevel.WARN, "Relay to %d dropped, payload too large"%target_identifier)
+		return
+	var message := _encode_relay(GdLinkCore.ControlMessage.RELAY_SEND, target_identifier, channel, reliable, payload)
+	_transport.send_data(GdLinkCore.HOST_PEER_IDENTIFIER, GdLinkCore.CHANNEL_GDLINK, message, reliable)
+
+## Builds a relay header followed by [param payload].
+func _encode_relay(message_type: int, peer_identifier: int, channel: int, reliable: bool, payload: PackedByteArray) -> PackedByteArray:
+	var message := PackedByteArray()
+	message.resize(RELAY_HEADER_BYTES)
+	message[0] = message_type
+	message.encode_u32(1, peer_identifier)
+	message[5] = channel
+	message[6] = int(reliable)
+	message.append_array(payload)
+	return message
 
 func _on_data_received(peer_identifier: int, channel: int, payload: PackedByteArray) -> void:
+	if channel == GdLinkCore.CHANNEL_GDLINK:
+		_on_control_received(peer_identifier, payload)
+		return
 	if not _is_channel_allowed(channel):
 		GdLinkCore.log_message(GdLinkCore.LogLevel.WARN,
 			"Inbound data from %d dropped, channel %d invalid"%[peer_identifier, channel])
@@ -462,7 +492,8 @@ func _on_data_received(peer_identifier: int, channel: int, payload: PackedByteAr
 
 func _is_peer_reachable(peer_identifier: int) -> bool:
 	if not _is_hosting:
-		return _is_client_authenticated
+		return _is_client_authenticated && (peer_identifier == GdLinkCore.HOST_PEER_IDENTIFIER \
+			|| peer_identifier == 0 || _peers.has(peer_identifier))
 	var peer := get_peer(peer_identifier)
 	return peer != null && peer.is_authenticated()
 
@@ -536,6 +567,8 @@ func _on_control_received(peer_identifier: int, payload: PackedByteArray) -> voi
 			return
 		if message_type == GdLinkCore.ControlMessage.SCENE_LOADED:
 			_handle_scene_loaded(peer_identifier, payload)
+		elif message_type == GdLinkCore.ControlMessage.RELAY_SEND:
+			_handle_relay(peer_identifier, payload)
 		else:
 			_handle_client_control(peer_identifier, message_type, payload.slice(1))
 	elif message_type == ACCEPT_BYTE and payload.size() == ACCEPT_SIZE:
@@ -548,12 +581,42 @@ func _on_control_received(peer_identifier: int, payload: PackedByteArray) -> voi
 	elif _is_client_authenticated and peer_identifier == GdLinkCore.HOST_PEER_IDENTIFIER:
 		_handle_host_message(payload)
 
+## Host: validates a relay request, then forwards it with the authenticated sender as origin.
+func _handle_relay(sender_identifier: int, payload: PackedByteArray) -> void:
+	if payload.size() < RELAY_HEADER_BYTES || payload.size() > GdLinkCore.MAX_PAYLOAD_BYTES:
+		GdLinkCore.log_message(GdLinkCore.LogLevel.WARN, "Malformed relay from %d"%sender_identifier)
+		_transport.disconnect_peer(sender_identifier, GdLinkCore.DisconnectReason.AUTH_REJECT_MALFORMED)
+		return
+	if not GdLinkCore.relay_enabled:
+		GdLinkCore.log_message(GdLinkCore.LogLevel.WARN, "Relay from %d dropped, relay disabled"%sender_identifier)
+		return
+	var target_identifier := payload.decode_u32(1)
+	var channel: int = payload[5]
+	var reliable := payload[6] != 0
+	var body := payload.slice(RELAY_HEADER_BYTES)
+	if target_identifier == sender_identifier || not _is_channel_allowed(channel):
+		GdLinkCore.log_message(GdLinkCore.LogLevel.WARN, "Relay from %d to %d dropped"%[sender_identifier, target_identifier])
+		return
+	var message := _encode_relay(GdLinkCore.ControlMessage.RELAY_DELIVER, sender_identifier, channel, reliable, body)
+	if target_identifier == 0:
+		for peer: Peer in get_authenticated_peers():
+			if peer.peer_identifier != sender_identifier:
+				_transport.send_data(peer.peer_identifier, GdLinkCore.CHANNEL_GDLINK, message, reliable)
+		_on_data_received(sender_identifier, channel, body)
+		return
+	var target := get_peer(target_identifier)
+	if target == null || not target.is_authenticated():
+		GdLinkCore.log_message(GdLinkCore.LogLevel.WARN, "Relay from %d to unknown %d dropped"%[sender_identifier, target_identifier])
+		return
+	_transport.send_data(target_identifier, GdLinkCore.CHANNEL_GDLINK, message, reliable)
+
 ## Host: true if the type is allowed from this peer's state. Pre-auth HELLO is size-capped.
 func _is_valid_client_message(peer_identifier: int, message_type: int, size: int) -> bool:
 	var peer: Peer = _peers.get(peer_identifier)
 	if peer == null: return false
 	if peer.is_authenticated():
-		return message_type == GdLinkCore.ControlMessage.SCENE_LOADED
+		return message_type == GdLinkCore.ControlMessage.SCENE_LOADED \
+			|| message_type == GdLinkCore.ControlMessage.RELAY_SEND
 	return message_type == GdLinkCore.ControlMessage.HELLO \
 		and size <= _authenticator.get_max_hello_bytes() + 1
 
@@ -889,8 +952,17 @@ func _handle_host_message(payload: PackedByteArray) -> void:
 	elif message_type == GdLinkCore.ControlMessage.PEER_ADDED \
 		|| message_type == GdLinkCore.ControlMessage.PEER_REMOVED:
 		_handle_roster(payload)
+	elif message_type == GdLinkCore.ControlMessage.RELAY_DELIVER:
+		_handle_relay_deliver(payload)
 	else:
 		_handle_host_meta(payload)
+
+## Client: unwraps a host-forwarded packet and delivers it as if sent by its origin.
+func _handle_relay_deliver(payload: PackedByteArray) -> void:
+	if payload.size() < RELAY_HEADER_BYTES:
+		GdLinkCore.log_message(GdLinkCore.LogLevel.WARN, "Malformed relay from host")
+		return
+	_on_data_received(payload.decode_u32(1), payload[5], payload.slice(RELAY_HEADER_BYTES))
 
 ## Client: applies a roster change from the host.
 func _handle_roster(payload: PackedByteArray) -> void:
